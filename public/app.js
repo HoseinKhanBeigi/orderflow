@@ -1302,6 +1302,40 @@ function readFpFlowLookback() {
   return FP_FLOW_LOOKBACK_OPTIONS.includes(rounded) ? rounded : FP_FLOW_LOOKBACK_DEFAULT;
 }
 
+// Whole-app zoom (same effect as browser Cmd/Ctrl +/-), so the denser layout
+// is the default instead of having to zoom the browser out by hand.
+const UI_ZOOM_KEY = 'uiZoom';
+const UI_ZOOM_OPTIONS = [0.5, 0.67, 0.75, 0.8, 0.9, 1];
+const UI_ZOOM_DEFAULT = 0.67;
+
+function readUiZoom() {
+  const n = Number(localStorage.getItem(UI_ZOOM_KEY));
+  return UI_ZOOM_OPTIONS.includes(n) ? n : UI_ZOOM_DEFAULT;
+}
+
+let uiZoom = readUiZoom();
+
+function applyUiZoom(z = uiZoom) {
+  const n = Number(z);
+  uiZoom = UI_ZOOM_OPTIONS.includes(n) ? n : UI_ZOOM_DEFAULT;
+  localStorage.setItem(UI_ZOOM_KEY, String(uiZoom));
+  const root = document.documentElement;
+  root.style.zoom = String(uiZoom);
+  root.style.setProperty('--ui-zoom', String(uiZoom));
+  const select = document.getElementById('ui-zoom-select');
+  if (select && select.value !== String(uiZoom)) select.value = String(uiZoom);
+}
+
+applyUiZoom();
+
+/** Rendered-to-layout scale of an element; converts clientX/Y deltas into CSS px under zoom. */
+function zoomOf(el) {
+  const w = el?.offsetWidth;
+  if (!w) return 1;
+  const k = el.getBoundingClientRect().width / w;
+  return Number.isFinite(k) && k > 0 ? k : 1;
+}
+
 let fpColsPerRow = readFpCols();
 let fpFlowLookback = readFpFlowLookback();
 
@@ -1686,7 +1720,7 @@ function bindFpCanvas(symbol, canvas, { pan = true, scrollHost = null } = {}) {
       const W = cssChartWidth(view);
       const bars = footprintBars(symbol);
       const { stride } = fpLayout(W);
-      view.panBars += (e.clientX - view.dragX) / stride;
+      view.panBars += (e.clientX - view.dragX) / zoomOf(canvas) / stride;
       view.dragX = e.clientX;
       clampFpPan(view, bars.length, W);
       scheduleDraw(symbol);
@@ -1828,6 +1862,10 @@ function initChart() {
       const symbol = e.target.value;
       if (!visibleCoins().some((c) => c.symbol === symbol)) return;
       focusFootprintSymbol(symbol);
+    });
+    document.getElementById('ui-zoom-select')?.addEventListener('change', (e) => {
+      applyUiZoom(e.target.value);
+      resizeAllFpViews();
     });
     document.getElementById('fp-cols-select')?.addEventListener('change', (e) => {
       applyFpCols(e.target.value);
@@ -4222,10 +4260,11 @@ function drawPatternBadge(ctx, marker, cx, y) {
 
 function placePatternTip(tip, event) {
   tip.style.position = 'fixed';
-  const maxX = window.innerWidth - 250;
-  const maxY = window.innerHeight - 36;
-  tip.style.left = `${Math.max(8, Math.min(event.clientX + 14, maxX))}px`;
-  tip.style.top = `${Math.max(8, Math.min(event.clientY + 16, maxY))}px`;
+  const k = zoomOf(event.currentTarget) || 1;
+  const maxX = window.innerWidth / k - 250;
+  const maxY = window.innerHeight / k - 36;
+  tip.style.left = `${Math.max(8, Math.min(event.clientX / k + 14, maxX))}px`;
+  tip.style.top = `${Math.max(8, Math.min(event.clientY / k + 16, maxY))}px`;
 }
 
 function showPatternTip(symbol, event) {
@@ -4240,8 +4279,9 @@ function showPatternTip(symbol, event) {
     return;
   }
   const rect = canvas.getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
+  const k = zoomOf(canvas);
+  const x = (event.clientX - rect.left) / k;
+  const y = (event.clientY - rect.top) / k;
 
   const frHit = onFoot ? null : (view.levelEventHits ?? []).find((h) => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
   if (frHit?.tip) {
@@ -4298,7 +4338,7 @@ function updatePriceHover(symbol, event) {
   const view = fpViews.get(symbol);
   if (!view || event.currentTarget !== view.canvas) return;
   const rect = view.canvas.getBoundingClientRect();
-  view.hoverY = event.clientY - rect.top;
+  view.hoverY = (event.clientY - rect.top) / zoomOf(view.canvas);
   drawPriceHover(symbol);
 }
 

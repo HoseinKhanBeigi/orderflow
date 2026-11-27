@@ -25,7 +25,7 @@ body {
   font-family: var(--font);
   background: var(--bg);
   color: var(--text);
-  height: 100vh;
+  height: calc(100vh / var(--ui-zoom, 1));
   overflow: hidden;
   line-height: 1.45;
   display: flex;
@@ -590,7 +590,7 @@ body {
   padding: 0.85rem 1.25rem;
   max-width: 1500px;
   margin: 0 auto;
-  min-height: calc(100vh - 56px);
+  min-height: calc(100vh / var(--ui-zoom, 1) - 56px);
 }
 
 .layout.layout-chart-only {
