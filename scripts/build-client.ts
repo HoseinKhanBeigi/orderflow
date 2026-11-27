@@ -32,12 +32,27 @@ export async function buildClient(watch = false): Promise<void> {
     },
   };
 
+  // STERM research layer as a small ES module that public/app.js imports.
+  const stermOptions: esbuild.BuildOptions = {
+    absWorkingDir: root,
+    entryPoints: { sterm: join(root, 'src/footprint/sterm.ts') },
+    outdir: join(root, 'public'),
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    logLevel: 'warning',
+  };
+
   if (watch) {
     const ctx = await esbuild.context(options);
     await ctx.watch();
+    const stermCtx = await esbuild.context(stermOptions);
+    await stermCtx.watch();
     return;
   }
   await esbuild.build(options);
+  await esbuild.build(stermOptions);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

@@ -105,6 +105,15 @@
                 <option value="OFF">Off</option>
               </select>
             </label>
+            <label class="chart-symbol-picker" for="fp-sterm-select" title="STERM research overlay: per-price memory, unexpected response, absorption memory; trend + next-state odds at the column bottom">
+              STERM
+              <select id="fp-sterm-select" aria-label="STERM overlay">
+                <option value="OFF">Off</option>
+                <option value="MEMORY">Memory</option>
+                <option value="SURPRISE">Surprise</option>
+                <option value="ABSORB">Absorb</option>
+              </select>
+            </label>
             <label class="chart-symbol-picker" for="fp-flow-lookback-select" title="How many candles to use for Sell/Buy abs and Bid/Ask cons %">
               Abs/Cons
               <select id="fp-flow-lookback-select" aria-label="Absorption and consumption lookback candles">
@@ -189,6 +198,6 @@
   </footer>
 
   <script src="/client.bundle.js?v=entry-states-v2"></script>
-  <script src="/app.js?v=ui-zoom-v1" type="module"></script>
+  <script src="/app.js?v=sterm-v1" type="module"></script>
 </body>
 </html>

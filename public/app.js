@@ -1,3 +1,4 @@
+import { StermEngine, transitionForecasts, spatialRatio, MEM } from './sterm.js?v=sterm-v1';
 const _noopEl = {
   textContent: '',
   innerHTML: '',
@@ -1336,6 +1337,23 @@ function zoomOf(el) {
   return Number.isFinite(k) && k > 0 ? k : 1;
 }
 
+// STERM research overlay (src/footprint/sterm.ts → public/sterm.js).
+const FP_STERM_KEY = 'fpStermMode';
+const FP_STERM_MODES = ['OFF', 'MEMORY', 'SURPRISE', 'ABSORB'];
+let fpStermMode = (() => {
+  const v = localStorage.getItem(FP_STERM_KEY);
+  return FP_STERM_MODES.includes(v) ? v : 'OFF';
+})();
+const stermEngines = new Map();
+
+function applyStermMode(mode = fpStermMode) {
+  fpStermMode = FP_STERM_MODES.includes(mode) ? mode : 'OFF';
+  localStorage.setItem(FP_STERM_KEY, fpStermMode);
+  const select = document.getElementById('fp-sterm-select');
+  if (select && select.value !== fpStermMode) select.value = fpStermMode;
+  scheduleDraw();
+}
+
 let fpColsPerRow = readFpCols();
 let fpFlowLookback = readFpFlowLookback();
 
@@ -1867,6 +1885,10 @@ function initChart() {
       applyUiZoom(e.target.value);
       resizeAllFpViews();
     });
+    document.getElementById('fp-sterm-select')?.addEventListener('change', (e) => {
+      applyStermMode(e.target.value);
+    });
+    applyStermMode();
     document.getElementById('fp-cols-select')?.addEventListener('change', (e) => {
       applyFpCols(e.target.value);
     });
@@ -4306,6 +4328,13 @@ function showPatternTip(symbol, event) {
   }
   const hit = (view.patternHits ?? []).find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h);
   if (!hit?.marker) {
+    const stHit = (view.stermHits ?? []).find((h) => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
+    if (stHit?.tip) {
+      tip.classList.remove('hidden');
+      tip.innerHTML = `<pre style="margin:0;white-space:pre-wrap;font:11px JetBrains Mono,monospace">${escapeHtml(stHit.tip)}</pre>`;
+      placePatternTip(tip, event);
+      return;
+    }
     tip.classList.add('hidden');
     return;
   }
@@ -5041,6 +5070,163 @@ function syncFootPane(view, open) {
   return true;
 }
 
+/* ─────────────── STERM overlay (research; not a validated signal) ─────────────── */
+
+function stermStateOf(ann) {
+  const s = String(ann?.primaryShort || '').replace(/\?/g, '').trim();
+  return s || 'NONE';
+}
+
+function runSterm(symbol, bars, bucket, microByTime, nowBucket) {
+  if (fpStermMode === 'OFF' || !bars.length) return null;
+  const key = `${symbol}|${chartTfMinutes}|${selectedExchange}|${footprintMarket()}`;
+  let eng = stermEngines.get(key);
+  if (!eng) {
+    eng = new StermEngine();
+    stermEngines.set(key, eng);
+  }
+  const provisionalLast = bars[bars.length - 1].time === nowBucket;
+  const rows = eng.compute(bars, bucket, { provisionalLast });
+  const forecasts = transitionForecasts(bars.map((b) => stermStateOf(microByTime.get(b.time))), { provisionalLast });
+  return { rows, forecasts, mode: fpStermMode };
+}
+
+const STERM_COLORS = {
+  MEMORY: { pos: [45, 212, 191], neg: [244, 114, 182] },   // net buy memory teal / net sell memory pink
+  SURPRISE: { pos: [56, 189, 248], neg: [251, 146, 60] },  // closed above / below expected
+  ABSORB: { pos: [56, 189, 248], neg: [251, 191, 36] },    // support (sell-abs) / resistance (buy-abs)
+};
+
+function stermFmt(n, d = 2) {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return `${n >= 0 ? '+' : ''}${n.toFixed(d)}`;
+}
+
+/** Per-row field for one column, as Map(row → { v ∈ [−1,1], a ∈ [0,1], tip }). */
+function stermField(run, idx, rowsInView, bucket) {
+  const r = run.rows[idx];
+  const out = new Map();
+  if (!r) return out;
+  if (run.mode === 'SURPRISE') {
+    for (const lv of r.levels) {
+      if (lv.U == null) continue;
+      out.set(lv.row, {
+        v: Math.max(-1, Math.min(1, lv.U / 1.5)),
+        a: Math.min(1, Math.abs(lv.U) / 1.5),
+        tip: `STERM surprise @ ${fmtPriceAxis(lv.price)}\n` +
+          `effort E ${stermFmt(lv.E)} · vol ${fmtVolShort(lv.V)}\n` +
+          `response R ${stermFmt(lv.R)} ATR (close vs level)\n` +
+          `expected R̂ ${stermFmt(lv.Rexp)} · unexpected U ${stermFmt(lv.U)}\n` +
+          `buy-abs ${lv.buyAbs.toFixed(2)} · sell-abs ${lv.sellAbs.toFixed(2)}\n` +
+          `(proxy from candle close; not confirmed absorption)`,
+      });
+    }
+    return out;
+  }
+  const mem = r.memory;
+  const num = new Map();
+  const den = new Map();
+  for (const [row, v] of mem) {
+    if (run.mode === 'MEMORY') {
+      num.set(row, v[MEM.buy] - v[MEM.sell]);
+      den.set(row, v[MEM.buy] + v[MEM.sell]);
+    } else {
+      // Sell-absorption (buyers defended below) = +, buy-absorption (sellers defended above) = −
+      num.set(row, v[MEM.sellAbs] - v[MEM.buyAbs]);
+      den.set(row, v[MEM.sellAbs] + v[MEM.buyAbs] + 1e-9);
+    }
+  }
+  const ratio = spatialRatio(num, den, 1, rowsInView);
+  for (const row of rowsInView) {
+    const v = mem.get(row);
+    const net = ratio.get(row);
+    if (net == null) continue;
+    let mass;
+    if (run.mode === 'MEMORY') mass = v ? 1 - Math.exp(-v[MEM.visits] / 3) : 0.15;
+    else {
+      // Spatially smoothed absorption mass.
+      let m = 0;
+      for (let q = row - 2; q <= row + 2; q++) {
+        const w = mem.get(q);
+        if (w) m += Math.exp(-((row - q) ** 2) / 2) * (w[MEM.buyAbs] + w[MEM.sellAbs]);
+      }
+      mass = 1 - Math.exp(-m / 0.6);
+    }
+    if (mass < 0.04) continue;
+    const price = row * bucket;
+    const tip = v
+      ? `STERM memory @ ${fmtPriceAxis(price)} (at close of this candle)\n` +
+        `buy ${v[MEM.buy].toFixed(2)} · sell ${v[MEM.sell].toFixed(2)} · visits ${v[MEM.visits].toFixed(2)}\n` +
+        `buy-abs ${v[MEM.buyAbs].toFixed(2)} (resistance) · sell-abs ${v[MEM.sellAbs].toFixed(2)} (support)\n` +
+        `buy-eff ${v[MEM.buyEff].toFixed(2)} · sell-eff ${v[MEM.sellEff].toFixed(2)}\n` +
+        `accept ${v[MEM.accept].toFixed(2)} · reject ${v[MEM.reject].toFixed(2)}`
+      : `STERM @ ${fmtPriceAxis(price)}: no own memory, blended from neighbours`;
+    out.set(row, { v: net, a: mass, tip });
+  }
+  return out;
+}
+
+function drawStermColumn(ctx, view, run, idx, g) {
+  const { cellX, cellW, cx, barWidth, rh, bucket, yForPrice, globalLow, globalHigh, topPad, chartH } = g;
+  const rowLo = Math.ceil(globalLow / bucket);
+  const rowHi = Math.floor(globalHigh / bucket);
+  const rowsInView = [];
+  for (let r = rowLo; r <= rowHi; r++) rowsInView.push(r);
+  const field = stermField(run, idx, rowsInView, bucket);
+  const pal = STERM_COLORS[run.mode];
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(13, 17, 23, 0.5)';
+  ctx.fillRect(cellX, topPad, cellW, chartH);
+  for (const [row, f] of field) {
+    const y = yForPrice(row * bucket);
+    if (y < topPad || y > topPad + chartH) continue;
+    const c = f.v >= 0 ? pal.pos : pal.neg;
+    const alpha = Math.min(0.8, f.a * (0.25 + 0.6 * Math.abs(f.v)));
+    ctx.fillStyle = `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${alpha.toFixed(3)})`;
+    ctx.fillRect(cellX + 1, y - rh / 2, cellW - 2, Math.max(1, rh));
+    view.stermHits.push({ x0: cellX, x1: cellX + cellW, y0: y - rh / 2, y1: y + rh / 2, tip: f.tip });
+  }
+
+  // §8 trend + §9 next-state forecast, pinned to the column bottom.
+  const r = run.rows[idx];
+  const fc = run.forecasts[idx];
+  const t = r?.trend;
+  const yT = topPad + chartH - 26;
+  const yF = topPad + chartH - 11;
+  ctx.fillStyle = 'rgba(13, 17, 23, 0.85)';
+  ctx.fillRect(cellX, yT - 9, cellW, 30);
+  ctx.font = '700 10px JetBrains Mono, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tone = { bull: '#86efac', bear: '#fca5a5', warn: '#fbbf24', neutral: '#94a3b8' };
+  ctx.fillStyle = t ? tone[t.tone] : '#64748b';
+  ctx.fillText(t ? t.label : 'trend —', cx, yT, barWidth - 4);
+  ctx.font = '600 9px JetBrains Mono, monospace';
+  ctx.fillStyle = fc?.top ? '#c4b5fd' : '#64748b';
+  ctx.fillText(fc?.top ? `→ ${fc.top.state} ${Math.round(fc.top.p * 100)}%` : '→ —', cx, yF, barWidth - 4);
+
+  const tTip = t
+    ? `§8 last ${t.n} candles (${t.dir > 0 ? 'buyers' : t.dir < 0 ? 'sellers' : 'no side'} lead effort, mean E ${stermFmt(t.meanEffort)})\n` +
+      `effort slope ${stermFmt(t.effortSlope, 3)}/bar · accel ${stermFmt(t.effortAccel, 3)}\n` +
+      `response slope ${stermFmt(t.responseSlope, 3)} ATR/bar · accel ${stermFmt(t.responseAccel, 3)}\n` +
+      `effectiveness slope ${stermFmt(t.effSlope, 3)} · surprise slope ${stermFmt(t.surpriseSlope, 3)}\n` +
+      `buy-abs bars ${t.buyAbsBars} · sell-abs bars ${t.sellAbsBars}${t.divergence ? '\nDIV: more effort, less response' : ''}`
+    : '§8 trend: not enough candles with ATR yet';
+  const top3 = (fc?.dist ?? []).slice(0, 4).map((d) => `  ${d.state} ${Math.round(d.p * 100)}%`).join('\n');
+  const fTip = fc?.top
+    ? `§9 after "${fc.state}" (seen ${fc.n}×), next candle state:\n${top3}\n` +
+      `base rate: ${fc.base?.state ?? '—'} ${fc.base ? Math.round(fc.base.p * 100) : '—'}%\n` +
+      `track record on this chart: top-1 hit ${fc.hitRate != null ? Math.round(fc.hitRate * 100) : '—'}% ` +
+      `vs base ${fc.baseHitRate != null ? Math.round(fc.baseHitRate * 100) : '—'}% (n=${fc.scored})`
+    : `§9: "${fc?.state ?? '—'}" seen too few times to forecast`;
+  view.stermHits.unshift(
+    { x0: cellX, x1: cellX + cellW, y0: yT - 9, y1: yT + 7, tip: tTip },
+    { x0: cellX, x1: cellX + cellW, y0: yF - 7, y1: yF + 7, tip: fTip },
+  );
+  ctx.restore();
+}
+
 function drawFootprint(symbol = selectedSymbol) {
   const view = fpViews.get(symbol);
   if (!view?.ctx || !view.canvas) return;
@@ -5215,6 +5401,8 @@ function drawFootprint(symbol = selectedSymbol) {
   const microByTime = annotateBarsPrimaryMicro(bars, flowByTime, {
     lastIsLive: lastIsLive && endIdx === bars.length,
   });
+  const stermRun = runSterm(symbol, bars, bucket, microByTime, nowBucket);
+  view.stermHits = [];
   const lie = runLevelEvents(symbol, bars, {
     lastIsLive: lastIsLive && endIdx === bars.length,
   });
@@ -5342,6 +5530,12 @@ function drawFootprint(symbol = selectedSymbol) {
       if (lv.buy > 0) {
         drawFpCellText(ctx, fmtVolShort(lv.buy), cellX + half + 1, y, buyBox, rh, 'left', '#ecfdf5');
       }
+    }
+
+    if (stermRun) {
+      drawStermColumn(ctx, view, stermRun, startIdx + i, {
+        cellX, cellW, cx, barWidth, rh, bucket, yForPrice, globalLow, globalHigh, topPad, chartH,
+      });
     }
 
     // Live bar: resting liquidity, replenishment, cancellation (withdraw), absorption
