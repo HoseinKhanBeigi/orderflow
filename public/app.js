@@ -1649,9 +1649,9 @@ function snapChartToLive() {
 }
 
 function fpBottomPad(mode = fpDeltaProgressMode) {
-  if (mode === 'OFF') return 312;
-  if (mode === 'EFFORT_RESPONSE') return 416;
-  return 382;
+  if (mode === 'OFF') return 220;
+  if (mode === 'EFFORT_RESPONSE') return 320;
+  return 286;
 }
 
 function mountCanvas(canvas, cssW, cssH) {
@@ -3976,9 +3976,8 @@ function drawCandleTopLabels(ctx, ann, cx, maxW, frEvents = [], frExtras = {}) {
 }
 
 const BATTLE_CHIP_Y = 82;
-const BATTLE_ROWS_Y = 104;
 const BATTLE_ROW_H = 15;
-const REPLENISH_ROWS_Y = BATTLE_ROWS_Y + BATTLE_ROW_H * 4 + 8;
+const DELTA_LABEL_FIRST_OFFSET = 104;
 
 /**
  * Resting liquidity that had to come back during the candle.
@@ -4710,7 +4709,6 @@ const DELTA_PROGRESS_CFG = {
   effortResponseHighPercentile: 80,
   effortResponseLowPercentile: 20,
 };
-const DELTA_LABEL_FIRST_OFFSET = REPLENISH_ROWS_Y + BATTLE_ROW_H * 2 + 6;
 const DELTA_LABEL_LINE_H = 11;
 const FP_DELTA_PROGRESS_KEY = 'fpDeltaProgressMode';
 
@@ -5696,9 +5694,6 @@ function drawFootprint(symbol = selectedSymbol) {
 
       const verdictHit = drawBarBattleVerdict(footCtx, barBattleVerdict(bar), cx, footY + BATTLE_CHIP_Y, barWidth - 6);
       if (verdictHit) view.footHits.push(verdictHit);
-      drawBarBattlePercents(footCtx, barBattlePercents(bar), cx, footY + BATTLE_ROWS_Y, barWidth - 6);
-      const replenishHit = drawBarReplenishment(footCtx, barReplenishment(bar), cx, footY + REPLENISH_ROWS_Y, barWidth - 4);
-      if (replenishHit) view.footHits.push(replenishHit);
       const deltaHit = drawDeltaProgressLabels(footCtx, deltaByTime.get(bar.time), cx, footY, barWidth - 2);
       if (deltaHit?.tip) view.footHits.push(deltaHit);
     }
