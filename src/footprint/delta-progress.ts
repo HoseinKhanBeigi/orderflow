@@ -133,6 +133,16 @@ export interface DeltaProgressResult {
   responseEffortRatio: number | null;
   responseEffortPercentile: number | null;
   responseEffortState: EffortResponseState;
+  /**
+   * ATR progress this effort size usually earns (prior with-aggression peers,
+   * else |Δ| × median prior efficiency). Null until warm-up.
+   */
+  expectedProgressATR: number | null;
+  /**
+   * Actual |progress ATR| as % of expected. Against-aggression → 0.
+   * 100 ≈ got a normal response for this effort.
+   */
+  responseGotPct: number | null;
   dataQuality: DeltaProgressQuality;
   atr: number | null;
   displacementRaw: number | null;
@@ -140,7 +150,7 @@ export interface DeltaProgressResult {
 }
 
 export interface DeltaLabelRow {
-  key: 'strength' | 'ratio' | 'progress' | 'effort' | 'effortLevel' | 'response' | 'effortResponse' | 'responseEffort';
+  key: 'strength' | 'ratio' | 'progress' | 'effort' | 'effortLevel' | 'response' | 'responseGot' | 'effortResponse' | 'responseEffort';
   text: string;
   /** Higher priority survives dense zoom. */
   priority: number;
@@ -263,6 +273,57 @@ export function responseEffortRatio(
   const denom = Math.max(absoluteDelta, floor);
   const ratio = Math.abs(directionalProgressATR) / denom;
   return Number.isFinite(ratio) ? ratio : null;
+}
+
+function medianOf(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/**
+ * Expected |progress ATR| for this effort, from prior completed candles only.
+ * Prefers peers with similar |Δ| that moved with aggression; falls back to
+ * |Δ| × median prior with-aggression efficiency.
+ */
+export function expectedProgressFromEffort(
+  absoluteDelta: number,
+  priors: Array<Pick<DeltaProgressResult, 'absoluteDelta' | 'directionalProgressATR' | 'responseEffortRatio'>>,
+  minPeers = 5,
+): number | null {
+  if (!(absoluteDelta > 0) || !Number.isFinite(absoluteDelta)) return null;
+  const lo = absoluteDelta * 0.5;
+  const hi = absoluteDelta * 2;
+  const peers: number[] = [];
+  const efficiencies: number[] = [];
+  for (const prior of priors) {
+    if (prior.absoluteDelta == null || prior.directionalProgressATR == null) continue;
+    if (!(prior.directionalProgressATR > 0)) continue;
+    if (prior.responseEffortRatio != null && Number.isFinite(prior.responseEffortRatio) && prior.responseEffortRatio > 0) {
+      efficiencies.push(prior.responseEffortRatio);
+    }
+    if (prior.absoluteDelta >= lo && prior.absoluteDelta <= hi) {
+      peers.push(prior.directionalProgressATR);
+    }
+  }
+  if (peers.length >= minPeers) return medianOf(peers);
+  const eff = medianOf(efficiencies);
+  if (eff == null || !(eff > 0) || efficiencies.length < minPeers) return null;
+  const expected = absoluteDelta * eff;
+  return Number.isFinite(expected) && expected > 0 ? expected : null;
+}
+
+/** Actual response as % of expected. Against-aggression counts as 0%. */
+export function responseGotPctOf(
+  directionalProgressATR: number | null,
+  priceProgressState: PriceProgressState,
+  expectedProgressATR: number | null,
+): number | null {
+  if (expectedProgressATR == null || !(expectedProgressATR > 0) || !Number.isFinite(expectedProgressATR)) return null;
+  if (directionalProgressATR == null || !Number.isFinite(directionalProgressATR)) return null;
+  if (priceProgressState === 'AGAINST_AGGRESSION') return 0;
+  return Math.round((Math.abs(directionalProgressATR) / expectedProgressATR) * 100);
 }
 
 function effortResponseStateOf(input: {
@@ -402,6 +463,8 @@ export function annotateDeltaProgress(
       responseEffortRatio: responseEffortRatioValue,
       responseEffortPercentile: null,
       responseEffortState: responseEffortRatioValue == null ? 'UNAVAILABLE' : 'INSUFFICIENT',
+      expectedProgressATR: null,
+      responseGotPct: null,
       dataQuality,
       atr,
       displacementRaw,
@@ -410,15 +473,28 @@ export function annotateDeltaProgress(
   });
 
   const ratioHistory: Array<number | null> = drafts.map((d) => d.effortResponseRatio);
+  const minExpectedPeers = Math.max(5, Math.min(8, Math.floor(config.minHistory / 4)));
 
   return drafts.map((draft, index) => {
+    const from = Math.max(0, index - config.deltaLookback);
+    const expectedPriors = drafts.slice(from, index);
+    const expectedProgressATR = draft.absoluteDelta == null
+      ? null
+      : expectedProgressFromEffort(draft.absoluteDelta, expectedPriors, minExpectedPeers);
+    const responseGotPct = responseGotPctOf(
+      draft.directionalProgressATR,
+      draft.priceProgressState,
+      expectedProgressATR,
+    );
+
     if (draft.effortResponseRatio == null) {
       return {
         ...draft,
+        expectedProgressATR,
+        responseGotPct,
         responseEffortState: draft.responseEffortRatio == null ? 'UNAVAILABLE' : draft.responseEffortState,
       };
     }
-    const from = Math.max(0, index - config.deltaLookback);
     const prior: number[] = [];
     for (let j = from; j < index; j++) {
       const sample = ratioHistory[j];
@@ -436,6 +512,8 @@ export function annotateDeltaProgress(
       effortResponseState,
       responseEffortPercentile,
       responseEffortState: responseEffortStateFrom(effortResponseState),
+      expectedProgressATR,
+      responseGotPct,
     };
   });
 }
@@ -459,6 +537,8 @@ function emptyResult(time: number, incomplete: boolean): DeltaProgressResult {
     responseEffortRatio: null,
     responseEffortPercentile: null,
     responseEffortState: 'UNAVAILABLE',
+    expectedProgressATR: null,
+    responseGotPct: null,
     dataQuality: 'UNAVAILABLE',
     atr: null,
     displacementRaw: null,
@@ -540,6 +620,12 @@ export function responseEffortLabelText(state: EffortResponseState, dense = fals
   }
 }
 
+/** Actual response vs what this effort size usually earns. */
+export function responseGotLabelText(result: DeltaProgressResult, dense = false): string | null {
+  if (result.responseGotPct == null || !Number.isFinite(result.responseGotPct)) return null;
+  return dense ? `R ${result.responseGotPct}%` : `resp ${result.responseGotPct}%`;
+}
+
 export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaProgressConfig = DEFAULT_DELTA_PROGRESS_CONFIG): string {
   const lines = [
     'DELTA / PROGRESS',
@@ -553,6 +639,8 @@ export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaP
     `Effort / result: ${result.effortResultState}`,
     `Effort÷Response: ${result.effortResponseState}${result.effortResponsePercentile == null ? '' : ` · ${result.effortResponsePercentile.toFixed(0)}th pct`}${result.effortResponseRatio == null ? '' : ` · raw ${result.effortResponseRatio.toFixed(1)}`}`,
     `Response÷Effort: ${result.responseEffortState}${result.responseEffortPercentile == null ? '' : ` · ${result.responseEffortPercentile.toFixed(0)}th pct`}${result.responseEffortRatio == null ? '' : ` · raw ${result.responseEffortRatio.toExponential(2)}`}`,
+    `Expected response: ${result.expectedProgressATR == null ? 'unavailable' : `${result.expectedProgressATR.toFixed(3)} ATR`}`,
+    `Response got: ${result.responseGotPct == null ? 'unavailable' : `${result.responseGotPct}% of expected`}`,
     `Data: ${result.dataQuality}`,
     '',
     `Strong ≥ ${config.strongPercentile}th · extreme ≥ ${config.extremePercentile}th`,
@@ -560,6 +648,7 @@ export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaP
     `Low progress ≤ ${config.lowProgressAtr} ATR`,
     `E/R = |Δ| / max(|progress ATR|, ${config.effortResponseProgressFloor}) · HIGH = inefficient`,
     `R/E = |progress ATR| / max(|Δ|, ${config.responseEffortDeltaFloor}) · HIGH = efficient`,
+    'resp % = |progress ATR| / expected ATR for this effort (against = 0%)',
     'AGST = price moved against delta',
     '',
     'No-progress is not a long or short, and not absorption by itself.',
@@ -586,10 +675,12 @@ export function deltaProgressLabelRows(
   if (mode === 'EFFORT_RESPONSE') {
     const effortLevel = effortLevelLabelText(result, dense);
     const response = responseLabelText(result.priceProgressState, dense);
+    const got = responseGotLabelText(result, dense);
     const er = effortResponseLabelText(result.effortResponseState, dense);
     const re = responseEffortLabelText(result.responseEffortState, dense);
     if (effortLevel) rows.push({ key: 'effortLevel', text: effortLevel, priority: 100, tip });
     if (response) rows.push({ key: 'response', text: response, priority: 90, tip });
+    if (got) rows.push({ key: 'responseGot', text: got, priority: 85, tip });
     if (er) rows.push({ key: 'effortResponse', text: er, priority: 80, tip });
     if (re) rows.push({ key: 'responseEffort', text: re, priority: 70, tip });
     return rows;
@@ -599,6 +690,7 @@ export function deltaProgressLabelRows(
   const ratio = result.deltaRatioPercent == null ? null : `ΔR ${fmtRatio(result.deltaRatioPercent)}`;
   const progress = result.directionalProgressATR == null ? null : `PROG ${fmtProg(result.directionalProgressATR)}`;
   const effort = effortLabelText(result.effortResultState, dense);
+  const got = responseGotLabelText(result, dense);
 
   if (mode === 'COMPACT') {
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
@@ -612,20 +704,22 @@ export function deltaProgressLabelRows(
     }
     if (ratio) rows.push({ key: 'ratio', text: ratio, priority: 90, tip });
     if (progress && !dense) rows.push({ key: 'progress', text: progress, priority: 50, tip });
+    if (got && !dense) rows.push({ key: 'responseGot', text: got, priority: 55, tip });
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
   }
 
-  const cap = dense ? 2 : 4;
+  const cap = dense ? 2 : 5;
   return rows.sort((a, b) => b.priority - a.priority).slice(0, cap).sort((a, b) => {
     const order: Record<DeltaLabelRow['key'], number> = {
       strength: 0,
       ratio: 1,
       progress: 2,
-      effort: 3,
-      effortLevel: 4,
-      response: 5,
-      effortResponse: 6,
-      responseEffort: 7,
+      responseGot: 3,
+      effort: 4,
+      effortLevel: 5,
+      response: 6,
+      effortResponse: 7,
+      responseEffort: 8,
     };
     return order[a.key] - order[b.key];
   });
