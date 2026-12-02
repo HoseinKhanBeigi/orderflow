@@ -1649,9 +1649,9 @@ function snapChartToLive() {
 }
 
 function fpBottomPad(mode = fpDeltaProgressMode) {
-  if (mode === 'OFF') return 244;
-  if (mode === 'EFFORT_RESPONSE') return 334;
-  return 300;
+  if (mode === 'OFF') return 312;
+  if (mode === 'EFFORT_RESPONSE') return 402;
+  return 368;
 }
 
 function mountCanvas(canvas, cssW, cssH) {
@@ -2500,10 +2500,10 @@ function barBattlePercents(bar) {
   const buyShare = buy / vol;
   const sellShare = sell / vol;
   const rows = [
-    { key: 'ASKS_CONSUMED', text: 'resistance', color: '#22c55e', weight: buyShare * closePos },
-    { key: 'BUY_ABSORBED', text: 'buy absorbed', color: '#fbbf24', weight: buyShare * (1 - closePos) },
-    { key: 'SELL_ABSORBED', text: 'sell absorbed', color: '#60a5fa', weight: sellShare * closePos },
-    { key: 'BIDS_CONSUMED', text: 'support', color: '#ef4444', weight: sellShare * (1 - closePos) },
+    { key: 'ASKS_CONSUMED', text: 'resist con', color: '#22c55e', weight: buyShare * closePos },
+    { key: 'BUY_ABSORBED', text: 'buyer abs', color: '#fbbf24', weight: buyShare * (1 - closePos) },
+    { key: 'SELL_ABSORBED', text: 'seller abs', color: '#60a5fa', weight: sellShare * closePos },
+    { key: 'BIDS_CONSUMED', text: 'support con', color: '#ef4444', weight: sellShare * (1 - closePos) },
   ];
   const pcts = percentsSum100(rows.map((row) => row.weight));
   let best = 0;
@@ -2759,17 +2759,17 @@ function formatFlow16Line(sum) {
   if (!sum || sum.candles <= 0) return { text: `Last ${fpFlowLookback} · no flow`, tip: '' };
   const text =
     `${sum.candles}c · ` +
-    `Sell abs ${sum.sellAbsPct}% · Buy abs ${sum.buyAbsPct}% · ` +
-    `Bid cons ${sum.bidConsPct}% · Ask cons ${sum.askConsPct}%`;
+    `Seller abs ${sum.sellAbsPct}% · Buyer abs ${sum.buyAbsPct}% · ` +
+    `Support con ${sum.bidConsPct}% · Resist con ${sum.askConsPct}%`;
   const tip = [
-    `Last ${sum.candles} candles (same split as Asks / Bids / Sell abs / Buy abs)`,
+    `Last ${sum.candles} candles (same split as resist/support con · buyer/seller abs)`,
     '',
-    `Sell absorbed: ${sum.sellAbsPct}% (${fmtVolShort(sum.sellAbsorbed)})`,
-    `Buy absorbed:  ${sum.buyAbsPct}% (${fmtVolShort(sum.buyAbsorbed)})`,
+    `Seller abs: ${sum.sellAbsPct}% (${fmtVolShort(sum.sellAbsorbed)})`,
+    `Buyer abs:  ${sum.buyAbsPct}% (${fmtVolShort(sum.buyAbsorbed)})`,
     `Bigger absorption: ${sum.biggerAbsorption}${sum.biggerAbsorption === 'TIE' ? '' : ` by ${sum.absorptionLeadPct}%`}`,
     '',
-    `Bids consumed: ${sum.bidConsPct}% (${fmtVolShort(sum.bidConsumed)})`,
-    `Asks consumed: ${sum.askConsPct}% (${fmtVolShort(sum.askConsumed)})`,
+    `Support con: ${sum.bidConsPct}% (${fmtVolShort(sum.bidConsumed)})`,
+    `Resist con:  ${sum.askConsPct}% (${fmtVolShort(sum.askConsumed)})`,
     `Bigger consumption: ${sum.biggerConsumption}${sum.biggerConsumption === 'TIE' ? '' : ` by ${sum.consumptionLeadPct}%`}`,
   ].join('\n');
   return { text, tip };
@@ -3976,8 +3976,9 @@ function drawCandleTopLabels(ctx, ann, cx, maxW, frEvents = [], frExtras = {}) {
 }
 
 const BATTLE_CHIP_Y = 82;
+const BATTLE_ROWS_Y = 104;
 const BATTLE_ROW_H = 15;
-const REPLENISH_ROWS_Y = 104;
+const REPLENISH_ROWS_Y = BATTLE_ROWS_Y + BATTLE_ROW_H * 4 + 8;
 
 /**
  * Resting liquidity that had to come back during the candle.
@@ -4046,6 +4047,32 @@ function formatImbalancePct(imbalance) {
   if (pct === 0) return '0%';
   const sign = pct > 0 ? '+' : '−';
   return `${sign}${Math.abs(pct)}%`;
+}
+
+function battleRowLabel(row, narrow) {
+  const name = narrow
+    ? ({ 'resist con': 'res', 'buyer abs': 'buy', 'seller abs': 'sell', 'support con': 'sup' }[row.text] ?? row.text)
+    : row.text;
+  return `${name} ${row.pct}%`;
+}
+
+function drawBarBattlePercents(ctx, rows, cx, y0, maxW) {
+  if (!rows?.length) return;
+  const narrow = maxW < 78;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(cx - maxW / 2, y0 - 9, maxW, BATTLE_ROW_H * rows.length + 4);
+  ctx.clip();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  rows.forEach((row, i) => {
+    const y = y0 + i * BATTLE_ROW_H;
+    ctx.font = row.strong ? '700 10px Inter, system-ui, sans-serif' : '500 10px Inter, system-ui, sans-serif';
+    ctx.globalAlpha = row.strong ? 1 : 0.45;
+    ctx.fillStyle = row.color;
+    ctx.fillText(battleRowLabel(row, narrow), cx, y, maxW - 2);
+  });
+  ctx.restore();
 }
 
 function drawBarBattleVerdict(ctx, verdict, cx, y, maxW) {
@@ -5605,6 +5632,7 @@ function drawFootprint(symbol = selectedSymbol) {
 
       const verdictHit = drawBarBattleVerdict(footCtx, barBattleVerdict(bar), cx, footY + BATTLE_CHIP_Y, barWidth - 6);
       if (verdictHit) view.footHits.push(verdictHit);
+      drawBarBattlePercents(footCtx, barBattlePercents(bar), cx, footY + BATTLE_ROWS_Y, barWidth - 6);
       const replenishHit = drawBarReplenishment(footCtx, barReplenishment(bar), cx, footY + REPLENISH_ROWS_Y, barWidth - 4);
       if (replenishHit) view.footHits.push(replenishHit);
       const deltaHit = drawDeltaProgressLabels(footCtx, deltaByTime.get(bar.time), cx, footY, barWidth - 2);
