@@ -5,7 +5,10 @@ import {
   deltaProgressLabelRows,
   deltaRatioPercent,
   effortResponseRatio,
+  expectedProgressFromEffort,
   responseEffortRatio,
+  responseGotPctOf,
+  RESPONSE_GOT_PCT_CAP,
   DELTA_LABEL_ANCHOR,
   DELTA_LABEL_FIRST_OFFSET,
   percentileRank,
@@ -422,5 +425,25 @@ describe('effort-to-response ratio', () => {
     expect(strong.expectedProgressATR).not.toBeNull();
     expect(strong.responseGotPct).not.toBeNull();
     expect(strong.responseGotPct!).toBeGreaterThan(weak.responseGotPct!);
+  });
+
+  it('floors expected ATR and caps resp % so tiny baselines cannot spike', () => {
+    const expected = expectedProgressFromEffort(1, [], 5, 0.1);
+    expect(expected).toBeNull();
+    const floored = expectedProgressFromEffort(
+      100,
+      [
+        { absoluteDelta: 100, directionalProgressATR: 0.01, responseEffortRatio: 0.0001 },
+        { absoluteDelta: 90, directionalProgressATR: 0.01, responseEffortRatio: 0.0001 },
+        { absoluteDelta: 110, directionalProgressATR: 0.01, responseEffortRatio: 0.0001 },
+        { absoluteDelta: 95, directionalProgressATR: 0.01, responseEffortRatio: 0.0001 },
+        { absoluteDelta: 105, directionalProgressATR: 0.01, responseEffortRatio: 0.0001 },
+      ],
+      5,
+      0.1,
+    );
+    expect(floored).toBeCloseTo(0.1, 8);
+    expect(responseGotPctOf(3, 'HIGH_PROGRESS', 0.1)).toBe(RESPONSE_GOT_PCT_CAP);
+    expect(responseGotPctOf(-1, 'AGAINST_AGGRESSION', 0.1)).toBe(0);
   });
 });

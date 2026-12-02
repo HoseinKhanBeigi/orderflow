@@ -4774,7 +4774,9 @@ function medianOfJs(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-function expectedProgressFromEffortJs(absoluteDelta, priors, minPeers = 5) {
+const RESPONSE_GOT_PCT_CAP = 250;
+
+function expectedProgressFromEffortJs(absoluteDelta, priors, minPeers = 5, minExpectedAtr = 0.1) {
   if (!(absoluteDelta > 0) || !Number.isFinite(absoluteDelta)) return null;
   const lo = absoluteDelta * 0.5;
   const hi = absoluteDelta * 2;
@@ -4790,18 +4792,25 @@ function expectedProgressFromEffortJs(absoluteDelta, priors, minPeers = 5) {
       peers.push(prior.directionalProgressATR);
     }
   }
-  if (peers.length >= minPeers) return medianOfJs(peers);
-  const eff = medianOfJs(efficiencies);
-  if (eff == null || !(eff > 0) || efficiencies.length < minPeers) return null;
-  const expected = absoluteDelta * eff;
-  return Number.isFinite(expected) && expected > 0 ? expected : null;
+  let expected = null;
+  if (peers.length >= minPeers) expected = medianOfJs(peers);
+  else {
+    const eff = medianOfJs(efficiencies);
+    if (eff == null || !(eff > 0) || efficiencies.length < minPeers) return null;
+    expected = absoluteDelta * eff;
+  }
+  if (expected == null || !Number.isFinite(expected) || !(expected > 0)) return null;
+  const floor = minExpectedAtr > 0 && Number.isFinite(minExpectedAtr) ? minExpectedAtr : 0.1;
+  return Math.max(expected, floor);
 }
 
-function responseGotPctOfJs(directionalProgressATR, priceProgressState, expectedProgressATR) {
+function responseGotPctOfJs(directionalProgressATR, priceProgressState, expectedProgressATR, cap = RESPONSE_GOT_PCT_CAP) {
   if (expectedProgressATR == null || !(expectedProgressATR > 0) || !Number.isFinite(expectedProgressATR)) return null;
   if (directionalProgressATR == null || !Number.isFinite(directionalProgressATR)) return null;
   if (priceProgressState === 'AGAINST_AGGRESSION') return 0;
-  return Math.round((Math.abs(directionalProgressATR) / expectedProgressATR) * 100);
+  const raw = Math.round((Math.abs(directionalProgressATR) / expectedProgressATR) * 100);
+  const limit = cap > 0 && Number.isFinite(cap) ? cap : RESPONSE_GOT_PCT_CAP;
+  return Math.min(limit, raw);
 }
 
 function responseEffortStateFromJs(effortResponseState) {
@@ -4939,7 +4948,12 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
     const from = Math.max(0, index - cfg.deltaLookback);
     const expectedProgressATR = draft.absoluteDelta == null
       ? null
-      : expectedProgressFromEffortJs(draft.absoluteDelta, drafts.slice(from, index), minExpectedPeers);
+      : expectedProgressFromEffortJs(
+        draft.absoluteDelta,
+        drafts.slice(from, index),
+        minExpectedPeers,
+        cfg.lowProgressAtr,
+      );
     const responseGotPct = responseGotPctOfJs(
       draft.directionalProgressATR,
       draft.priceProgressState,
@@ -5027,7 +5041,7 @@ function deltaProgressRows(result, mode, dense) {
     `Response got: ${result.responseGotPct == null ? 'unavailable' : `${result.responseGotPct}% of expected`}`,
     '',
     'E/R HIGH = inefficient · R/E HIGH = efficient · AGST = price vs delta',
-    'resp % = |progress ATR| / expected ATR for this effort (against = 0%)',
+    `resp % = |progress ATR| / expected ATR for this effort (against = 0%, capped at ${RESPONSE_GOT_PCT_CAP}%)`,
     'No-progress is not a long or short, and not absorption by itself.',
   ].join('\n');
   const rows = [];

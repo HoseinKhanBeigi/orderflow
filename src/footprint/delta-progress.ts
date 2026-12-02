@@ -282,15 +282,20 @@ function medianOf(values: number[]): number | null {
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+/** Display/calc cap so tiny expected ATR cannot print 700%+ spikes. */
+export const RESPONSE_GOT_PCT_CAP = 250;
+
 /**
  * Expected |progress ATR| for this effort, from prior completed candles only.
  * Prefers peers with similar |Δ| that moved with aggression; falls back to
  * |Δ| × median prior with-aggression efficiency.
+ * Floored at `minExpectedAtr` so small baselines do not explode resp %.
  */
 export function expectedProgressFromEffort(
   absoluteDelta: number,
   priors: Array<Pick<DeltaProgressResult, 'absoluteDelta' | 'directionalProgressATR' | 'responseEffortRatio'>>,
   minPeers = 5,
+  minExpectedAtr = DEFAULT_DELTA_PROGRESS_CONFIG.lowProgressAtr,
 ): number | null {
   if (!(absoluteDelta > 0) || !Number.isFinite(absoluteDelta)) return null;
   const lo = absoluteDelta * 0.5;
@@ -307,23 +312,31 @@ export function expectedProgressFromEffort(
       peers.push(prior.directionalProgressATR);
     }
   }
-  if (peers.length >= minPeers) return medianOf(peers);
-  const eff = medianOf(efficiencies);
-  if (eff == null || !(eff > 0) || efficiencies.length < minPeers) return null;
-  const expected = absoluteDelta * eff;
-  return Number.isFinite(expected) && expected > 0 ? expected : null;
+  let expected: number | null = null;
+  if (peers.length >= minPeers) expected = medianOf(peers);
+  else {
+    const eff = medianOf(efficiencies);
+    if (eff == null || !(eff > 0) || efficiencies.length < minPeers) return null;
+    expected = absoluteDelta * eff;
+  }
+  if (expected == null || !Number.isFinite(expected) || !(expected > 0)) return null;
+  const floor = minExpectedAtr > 0 && Number.isFinite(minExpectedAtr) ? minExpectedAtr : 0.1;
+  return Math.max(expected, floor);
 }
 
-/** Actual response as % of expected. Against-aggression counts as 0%. */
+/** Actual response as % of expected. Against-aggression counts as 0%. Capped at RESPONSE_GOT_PCT_CAP. */
 export function responseGotPctOf(
   directionalProgressATR: number | null,
   priceProgressState: PriceProgressState,
   expectedProgressATR: number | null,
+  cap = RESPONSE_GOT_PCT_CAP,
 ): number | null {
   if (expectedProgressATR == null || !(expectedProgressATR > 0) || !Number.isFinite(expectedProgressATR)) return null;
   if (directionalProgressATR == null || !Number.isFinite(directionalProgressATR)) return null;
   if (priceProgressState === 'AGAINST_AGGRESSION') return 0;
-  return Math.round((Math.abs(directionalProgressATR) / expectedProgressATR) * 100);
+  const raw = Math.round((Math.abs(directionalProgressATR) / expectedProgressATR) * 100);
+  const limit = cap > 0 && Number.isFinite(cap) ? cap : RESPONSE_GOT_PCT_CAP;
+  return Math.min(limit, raw);
 }
 
 function effortResponseStateOf(input: {
@@ -480,7 +493,12 @@ export function annotateDeltaProgress(
     const expectedPriors = drafts.slice(from, index);
     const expectedProgressATR = draft.absoluteDelta == null
       ? null
-      : expectedProgressFromEffort(draft.absoluteDelta, expectedPriors, minExpectedPeers);
+      : expectedProgressFromEffort(
+        draft.absoluteDelta,
+        expectedPriors,
+        minExpectedPeers,
+        config.lowProgressAtr,
+      );
     const responseGotPct = responseGotPctOf(
       draft.directionalProgressATR,
       draft.priceProgressState,
@@ -648,7 +666,7 @@ export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaP
     `Low progress ≤ ${config.lowProgressAtr} ATR`,
     `E/R = |Δ| / max(|progress ATR|, ${config.effortResponseProgressFloor}) · HIGH = inefficient`,
     `R/E = |progress ATR| / max(|Δ|, ${config.responseEffortDeltaFloor}) · HIGH = efficient`,
-    'resp % = |progress ATR| / expected ATR for this effort (against = 0%)',
+    `resp % = |progress ATR| / expected ATR for this effort (against = 0%, capped at ${RESPONSE_GOT_PCT_CAP}%)`,
     'AGST = price moved against delta',
     '',
     'No-progress is not a long or short, and not absorption by itself.',
