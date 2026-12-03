@@ -11589,7 +11589,8 @@ var process = globalThis.process || { env: {} };
     { symbol: "ZAMAUSDT", label: "ZAMA", minUsd: 500, venue: "crypto" },
     { symbol: "FARTCOINUSDT", label: "FARTCOIN", minUsd: 500, venue: "crypto" },
     { symbol: "SENTUSDT", label: "SENT", minUsd: 500, venue: "crypto" },
-    { symbol: "TAOUSDT", label: "TAO", minUsd: 1e3, venue: "crypto" }
+    { symbol: "TAOUSDT", label: "TAO", minUsd: 1e3, venue: "crypto" },
+    { symbol: "ANTBUSDT", label: "ANTB", minUsd: 500, venue: "crypto" }
   ];
   var EQUITY_PERP_CATALOG = [
     { symbol: "AAPLUSDT", label: "AAPL", minUsd: 500, venue: "equity" },

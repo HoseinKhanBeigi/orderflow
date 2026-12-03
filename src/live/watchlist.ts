@@ -37,6 +37,7 @@ export const WATCHLIST_CATALOG: WatchCoin[] = [
   { symbol: 'FARTCOINUSDT', label: 'FARTCOIN', minUsd: 500, venue: 'crypto' },
   { symbol: 'SENTUSDT', label: 'SENT', minUsd: 500, venue: 'crypto' },
   { symbol: 'TAOUSDT', label: 'TAO', minUsd: 1_000, venue: 'crypto' },
+  { symbol: 'ANTBUSDT', label: 'ANTB', minUsd: 500, venue: 'crypto' },
 ];
 
 /**
