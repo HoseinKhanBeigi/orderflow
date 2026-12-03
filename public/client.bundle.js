@@ -16728,25 +16728,14 @@ var process = globalThis.process || { env: {} };
   // src/entry-signal/engine.ts
   var ENTRY_LITTLE_PROG = 0.25;
   var ENTRY_REAL_PROG = 0.5;
-  var ENTRY_RESPONSE_PROG = 0.8;
   var ENTRY_PRIOR_BARS = 6;
   var ENTRY_CONTEXT_MIN = 5;
   var ENTRY_AGG_LEAN = 0.08;
-  var ENTRY_EFFORT_SAME_MIN = 0.7;
-  var ENTRY_EFFORT_SAME_MAX = 1.15;
-  var ENTRY_RESPONSE_FADE = 0.5;
   var ENTRY_CLOSE_FLAT = 5e-4;
   var BATTLE_CLOSE_WIN = 0.55;
   var BATTLE_EVEN_GAP_PCT = 6;
   var ENTRY_DETAIL = {
-    1: "high effort absorbed, book refilled",
-    2: "high effort accepted, book did not refill",
-    3: "effort flipped, book refilled, price stopped",
-    4: "failed side, response held",
-    5: "side tried, book held, other side took it",
-    6: "effort stopped, open before the move",
-    7: "same effort, response faded",
-    8: "trend side could not move price"
+    1: "E/R HIGH, R/E LOW \u2014 fade absorbed effort"
   };
   function barBattleVerdict(bar) {
     const buy = Math.max(0, bar.totalBuy ?? 0);
@@ -16873,7 +16862,9 @@ var process = globalThis.process || { env: {} };
       close: Number.isFinite(bar.close) ? bar.close : null,
       high: Number.isFinite(bar.high) ? bar.high : null,
       low: Number.isFinite(bar.low) ? bar.low : null,
-      ...levelFlags(bar, prior)
+      ...levelFlags(bar, prior),
+      effortResponse: row.effortResponseState ?? "UNAVAILABLE",
+      responseEffort: row.responseEffortState ?? "UNAVAILABLE"
     };
   }
   function known(n) {
@@ -16882,76 +16873,6 @@ var process = globalThis.process || { env: {} };
   function aggLeans(row, side2) {
     if (!known(row.agg)) return true;
     return side2 === "BUY" ? row.agg >= ENTRY_AGG_LEAN : row.agg <= -ENTRY_AGG_LEAN;
-  }
-  function passiveAgrees(row, side2) {
-    if (!known(row.pas)) return true;
-    return side2 === "BUY" ? row.pas >= 0 : row.pas <= 0;
-  }
-  function passiveAbsorbs(row, side2) {
-    if (known(row.pas)) return side2 === "BUY" ? row.pas < 0 : row.pas > 0;
-    return side2 === "BUY" ? row.upside === "ASKS_HOLD" : row.downside === "BIDS_HOLD";
-  }
-  function setupContext(priors) {
-    const recent = priors.slice(-ENTRY_PRIOR_BARS);
-    return recent.length >= ENTRY_CONTEXT_MIN ? recent : null;
-  }
-  function countDelta(recent, side2) {
-    let n = 0;
-    for (const row of recent) if (row.deltaSide === side2) n += 1;
-    return n;
-  }
-  function countWins(recent, outcome) {
-    let n = 0;
-    for (const row of recent) {
-      if (outcome === "BUYERS_WIN" ? row.upside === "BUYERS_WIN" : row.downside === "SELLERS_WIN") n += 1;
-    }
-    return n;
-  }
-  function failedSideShown(recent, chip, trap) {
-    let n = 0;
-    for (const row of recent) {
-      const hunted = row.hunt === trap;
-      const owned = chip === "SELLERS" ? row.chip === "SELLERS" || row.downside === "SELLERS_WIN" : row.chip === "BUYERS" || row.upside === "BUYERS_WIN";
-      if (hunted || owned) n += 1;
-    }
-    if (n < 2) return false;
-    const prev = recent[recent.length - 1];
-    if (!prev) return false;
-    if (prev.hunt === trap) return true;
-    return chip === "SELLERS" ? prev.chip === "SELLERS" || prev.downside === "SELLERS_WIN" || prev.chip === "PAIR" : prev.chip === "BUYERS" || prev.upside === "BUYERS_WIN" || prev.chip === "PAIR";
-  }
-  function priorsOwn(priors, chip) {
-    const recent = priors.slice(-ENTRY_PRIOR_BARS);
-    if (recent.length < ENTRY_CONTEXT_MIN) return false;
-    const other = chip === "SELLERS" ? "BUYERS" : "SELLERS";
-    let mine = 0;
-    let theirs = 0;
-    for (const row of recent) {
-      if (row.chip === chip) mine += 1;
-      else if (row.chip === other) theirs += 1;
-    }
-    return mine >= 2 && mine > theirs;
-  }
-  function triedButCouldnt(priors, side2) {
-    const recent = priors.slice(-ENTRY_PRIOR_BARS);
-    if (recent.length < ENTRY_CONTEXT_MIN) return false;
-    let tries = 0;
-    let failed = 0;
-    for (const row of recent) {
-      if (row.deltaSide !== side2) continue;
-      tries += 1;
-      const extended = row.prog != null && row.prog >= ENTRY_REAL_PROG;
-      const won = side2 === "SELL" ? row.downside === "SELLERS_WIN" : row.upside === "BUYERS_WIN";
-      const refilled = known(row.pas) && passiveAbsorbs(row, side2);
-      if (!extended || !won || refilled) failed += 1;
-    }
-    if (tries < 3 || failed < 2) return false;
-    const prev = priors[priors.length - 1];
-    if (!prev || prev.deltaSide !== side2) return false;
-    if (known(prev.pas)) return passiveAbsorbs(prev, side2);
-    const prevExtended = prev.prog != null && prev.prog >= ENTRY_REAL_PROG;
-    const prevWon = side2 === "SELL" ? prev.downside === "SELLERS_WIN" : prev.upside === "BUYERS_WIN";
-    return !prevExtended || !prevWon;
   }
   function trendBookSeen(row, trend) {
     if (trend === "SELL") {
@@ -16971,56 +16892,6 @@ var process = globalThis.process || { env: {} };
     if (change <= -25e-4) return "SELL";
     if (change >= 25e-4) return "BUY";
     return null;
-  }
-  var SWING_PIVOT_SIDE = 2;
-  var STRUCTURE_LOOKBACK = 64;
-  function swingPoints(rows) {
-    const highs = [];
-    const lows = [];
-    const k = SWING_PIVOT_SIDE;
-    for (let j = k; j < rows.length - k; j++) {
-      const h = rows[j].high;
-      const l = rows[j].low;
-      let isHigh = known(h);
-      let isLow = known(l);
-      for (let d = 1; d <= k && (isHigh || isLow); d++) {
-        const left = rows[j - d];
-        const right = rows[j + d];
-        if (isHigh && (!known(left.high) || !known(right.high) || left.high >= h || right.high > h)) isHigh = false;
-        if (isLow && (!known(left.low) || !known(right.low) || left.low <= l || right.low < l)) isLow = false;
-      }
-      if (isHigh) highs.push({ index: j, price: h });
-      if (isLow) lows.push({ index: j, price: l });
-    }
-    return { highs, lows };
-  }
-  function swingStructure(prior) {
-    const rows = prior.slice(-STRUCTURE_LOOKBACK);
-    const { highs, lows } = swingPoints(rows);
-    if (highs.length < 2 || lows.length < 2) return "RANGE";
-    const [h1, h2] = highs.slice(-2);
-    const [l1, l2] = lows.slice(-2);
-    const close = rows[rows.length - 1]?.close;
-    if (h2.price > h1.price && l2.price > l1.price) {
-      return known(close) && close < l2.price ? "RANGE" : "UP";
-    }
-    if (h2.price < h1.price && l2.price < l1.price) {
-      return known(close) && close > h2.price ? "RANGE" : "DOWN";
-    }
-    return "RANGE";
-  }
-  function structureSide(prior) {
-    const structure = swingStructure(prior);
-    return structure === "UP" ? "BUY" : structure === "DOWN" ? "SELL" : null;
-  }
-  function keptInMarket(side2, state, market) {
-    const against = market === "SELL" && side2 === "buy" || market === "BUY" && side2 === "sell";
-    if (against) {
-      const buyOk = side2 === "buy" && (state === 1 || state === 5 || state === 8);
-      const sellOk = side2 === "sell" && (state === 1 || state === 2 || state === 4 || state === 5 || state === 8);
-      if (!buyOk && !sellOk) return null;
-    }
-    return { side: side2, state };
   }
   function trendTrying(row, trend) {
     if (trend === "SELL") {
@@ -17051,74 +16922,6 @@ var process = globalThis.process || { env: {} };
     if (closes.length >= ENTRY_CONTEXT_MIN) return false;
     return effort >= 2 && effort > otherEffort && book && (moved || effort >= 3);
   }
-  function inTrend(recent, trend) {
-    const drift = priceDrift(recent);
-    if (drift == null) return true;
-    return trendContext(recent, trend);
-  }
-  function drifted(recent, trend) {
-    const drift = priceDrift(recent);
-    if (drift == null) {
-      const closes = recent.map((row) => row.close).filter((n) => known(n));
-      if (closes.length >= ENTRY_CONTEXT_MIN) return false;
-    }
-    return inTrend(recent, trend);
-  }
-  function prevStillTrend(prev, trend) {
-    if (trend === "SELL") {
-      return prev.deltaSide === "SELL" || prev.downside === "SELLERS_WIN" || prev.chip === "SELLERS" || prev.chip === "ASKS" || prev.upside === "ASKS_HOLD";
-    }
-    return prev.deltaSide === "BUY" || prev.upside === "BUYERS_WIN" || prev.chip === "BUYERS" || prev.chip === "BIDS" || prev.downside === "BIDS_HOLD";
-  }
-  function fight(row) {
-    return {
-      aggBuyers: row.deltaSide === "BUY" && aggLeans(row, "BUY"),
-      aggSellers: row.deltaSide === "SELL" && aggLeans(row, "SELL"),
-      asks: row.upside === "ASKS_HOLD" || row.chip === "ASKS" || known(row.pas) && row.pas < 0,
-      bids: row.downside === "BIDS_HOLD" || row.chip === "BIDS" || known(row.pas) && row.pas > 0
-    };
-  }
-  function buyersOwnClose(row) {
-    const groups = fight(row);
-    return groups.aggBuyers && row.upside === "BUYERS_WIN" && groups.bids && passiveAgrees(row, "BUY");
-  }
-  function sellersOwnClose(row) {
-    const groups = fight(row);
-    return groups.aggSellers && row.downside === "SELLERS_WIN" && groups.asks && passiveAgrees(row, "SELL");
-  }
-  function buyersTook(row) {
-    const groups = fight(row);
-    if (buyersOwnClose(row)) return true;
-    return groups.aggBuyers && groups.asks && row.upside !== "BUYERS_WIN";
-  }
-  function sellersTook(row) {
-    const groups = fight(row);
-    if (sellersOwnClose(row)) return true;
-    return groups.aggSellers && groups.bids && row.downside !== "SELLERS_WIN";
-  }
-  function trendFailed(cur, trend) {
-    if (cur.highDelta) return false;
-    if (trend === "SELL") {
-      if (cur.upside !== "BUYERS_WIN") return false;
-      return !(cur.deltaSide === "SELL" && cur.prog != null && cur.prog >= ENTRY_REAL_PROG);
-    }
-    if (cur.downside !== "SELLERS_WIN") return false;
-    return !(cur.deltaSide === "BUY" && cur.prog != null && cur.prog >= ENTRY_REAL_PROG);
-  }
-  function closeStillDown(cur, prev) {
-    if (!known(cur.close) || !prev || !known(prev.close) || !(prev.close > 0)) return false;
-    return (cur.close - prev.close) / prev.close < -ENTRY_CLOSE_FLAT;
-  }
-  function closeStillUp(cur, prev) {
-    if (!known(cur.close) || !prev || !known(prev.close) || !(prev.close > 0)) return false;
-    return (cur.close - prev.close) / prev.close > ENTRY_CLOSE_FLAT;
-  }
-  function weakBounce(cur, prev, effort) {
-    if (!known(cur.close) || !prev || !known(prev.close) || !(prev.close > 0)) return false;
-    if (cur.deltaSide !== effort || cur.prog == null || cur.prog >= 0 || cur.prog <= -ENTRY_REAL_PROG) return false;
-    const change = (cur.close - prev.close) / prev.close;
-    return effort === "SELL" ? change > ENTRY_CLOSE_FLAT : change < -ENTRY_CLOSE_FLAT;
-  }
   function closeCouldnt(row, prev, side2) {
     if (known(row.close) && prev && known(prev.close) && prev.close > 0) {
       const change = (row.close - prev.close) / prev.close;
@@ -17128,280 +16931,11 @@ var process = globalThis.process || { env: {} };
     if (side2 === "SELL") return row.upside === "BUYERS_WIN";
     return row.downside === "SELLERS_WIN";
   }
-  function effortCouldnt(recent, side2) {
-    if (recent.length < ENTRY_CONTEXT_MIN) return null;
-    if (!trendContext(recent, side2)) return priceDrift(recent) == null ? null : false;
-    for (let i = recent.length - 1; i >= 0; i--) {
-      if (!trendTrying(recent[i], side2)) continue;
-      return closeCouldnt(recent[i], i > 0 ? recent[i - 1] : null, side2);
-    }
-    return null;
-  }
-  function candleFailsSide(cur, prev, side2) {
-    if (closeCouldnt(cur, prev, side2)) return true;
-    if (cur.prog != null && cur.absProg != null && cur.absProg <= ENTRY_LITTLE_PROG) return true;
-    return cur.deltaSide === side2 && cur.prog != null && cur.prog < ENTRY_REAL_PROG;
-  }
-  function fadeStands(recent, cur, prev, side2) {
-    const prior = effortCouldnt(recent, side2);
-    if (prior == null || prior) return true;
-    return candleFailsSide(cur, prev, side2);
-  }
-  function joinStands(recent, side2) {
-    const prior = effortCouldnt(recent, side2);
-    if (prior == null) return true;
-    return !prior;
-  }
-  function latestHunt(rows) {
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const hunt = rows[i]?.hunt;
-      if (hunt === "HIGH" || hunt === "LOW") return hunt;
-    }
-    return null;
-  }
-  function trendTrap(recent, cur) {
-    const hunt = latestHunt(cur ? [...recent, cur] : recent);
-    if (hunt === "LOW") {
-      if (trendContext(recent, "SELL") || priceDrift(recent) == null) return "SELL";
-      return null;
-    }
-    if (hunt === "HIGH") {
-      if (trendContext(recent, "BUY") || priceDrift(recent) == null) return "BUY";
-      return null;
-    }
-    return null;
-  }
-  function trapAllowsFade(recent, cur, faded) {
-    const trap = trendTrap(recent, cur);
-    if (trap == null) return true;
-    return trap === faded;
-  }
-  function trapAllowsJoin(recent, cur, joining) {
-    const trap = trendTrap(recent, cur);
-    if (trap == null) return true;
-    return trap !== joining;
-  }
-  function levelSeen(rows) {
-    let floor = false;
-    let ceiling = false;
-    for (const row of rows) {
-      if (row.atFloor || row.failDown) floor = true;
-      if (row.atCeiling || row.failUp) ceiling = true;
-    }
-    return { floor, ceiling };
-  }
-  function levelAllowsFade(recent, cur, faded) {
-    const { floor, ceiling } = levelSeen([...recent, cur]);
-    if (!floor && !ceiling) return true;
-    if (floor && !ceiling) return faded === "SELL";
-    if (ceiling && !floor) return faded === "BUY";
-    return true;
-  }
-  function sideExtreme(recent, side2, edge) {
-    let best = null;
-    for (const row of recent) {
-      if (row.deltaSide !== side2) continue;
-      const value = edge === "high" ? row.high : row.low;
-      if (!known(value)) continue;
-      if (best == null || (edge === "high" ? value > best : value < best)) best = value;
-    }
-    return best;
-  }
-  function responseClears(recent, cur, failed) {
-    if (failed === "SELL") {
-      const cap = sideExtreme(recent, "SELL", "high");
-      if (cap == null || !known(cur.high)) return true;
-      return cur.high >= cap;
-    }
-    const floor = sideExtreme(recent, "BUY", "low");
-    if (floor == null || !known(cur.low)) return true;
-    return cur.low <= floor;
-  }
-  function effortDominates(recent, side2) {
-    const other = side2 === "SELL" ? "BUY" : "SELL";
-    let mine = 0;
-    let theirs = 0;
-    let mineN = 0;
-    for (const row of recent) {
-      if (!known(row.delta) || row.deltaSide !== side2 && row.deltaSide !== other) continue;
-      if (row.deltaSide === side2) {
-        mine += Math.abs(row.delta);
-        mineN += 1;
-      } else theirs += Math.abs(row.delta);
-    }
-    return mineN >= 2 && mine > theirs;
-  }
-  function bounceFailed(recent, prev, cur) {
-    if (!prev) return null;
-    const gaveBack = known(cur.close) && known(prev.close) && prev.close > 0 ? (cur.close - prev.close) / prev.close : null;
-    const extended = cur.prog != null && cur.prog >= ENTRY_REAL_PROG;
-    if (prev.deltaSide === "BUY" && prev.upside === "BUYERS_WIN" && cur.deltaSide === "SELL" && aggLeans(cur, "SELL") && !extended && effortDominates(recent, "SELL") && !responseClears(recent, prev, "SELL") && (gaveBack == null || gaveBack <= ENTRY_CLOSE_FLAT)) {
-      return { side: "sell", state: 3 };
-    }
-    if (prev.deltaSide === "SELL" && prev.downside === "SELLERS_WIN" && cur.deltaSide === "BUY" && aggLeans(cur, "BUY") && !extended && effortDominates(recent, "BUY") && !responseClears(recent, prev, "BUY") && (gaveBack == null || gaveBack >= -ENTRY_CLOSE_FLAT)) {
-      return { side: "buy", state: 3 };
-    }
-    return null;
-  }
-  function gaveTrendBack(recent, prev, cur, trend) {
-    if (!prev || priceDrift(recent) !== trend || !prevStillTrend(prev, trend)) return false;
-    if (!closeCouldnt(cur, prev, trend)) return false;
-    if (cur.prog == null || cur.prog < ENTRY_REAL_PROG) return false;
-    if (trend === "BUY") {
-      if (cur.downside !== "SELLERS_WIN" || cur.atFloor || cur.failDown) return false;
-    } else if (cur.upside !== "BUYERS_WIN" || cur.atCeiling || cur.failUp) return false;
-    let tries = 0;
-    for (const row of recent) if (trendTrying(row, trend)) tries += 1;
-    return tries >= 2;
-  }
-  function sellersFailedThenBuy(recent, prev, cur) {
-    if (!prev || cur.deltaSide !== "BUY") return false;
-    if (cur.prog == null || cur.prog <= 0) return false;
-    if (cur.upside === "BUYERS_WIN" || cur.atCeiling || cur.failUp) return false;
-    if (known(cur.agg) && cur.agg < 0) return false;
-    const groups = fight(cur);
-    const asksOnIt = cur.upside === "ASKS_HOLD" || cur.chip === "ASKS" || groups.asks;
-    if (!asksOnIt) return false;
-    if (!prevStillTrend(prev, "SELL")) return false;
-    const before = recent.length >= 2 ? recent[recent.length - 2] : null;
-    if (!closeCouldnt(prev, before, "SELL")) return false;
-    if (priceDrift(recent) === "BUY") return false;
-    let tries = 0;
-    for (const row of recent) if (trendTrying(row, "SELL")) tries += 1;
-    return tries >= 2;
-  }
-  function levelAllowsJoin(recent, cur, joining) {
-    const { floor, ceiling } = levelSeen([...recent, cur]);
-    if (joining === "BUY" && ceiling && !floor) return false;
-    if (joining === "SELL" && floor && !ceiling) return false;
-    return true;
-  }
-  function decideEntry(cur, prev, priors, prevSignal) {
-    const recent = cur ? setupContext(priors) : null;
-    if (!cur || !recent) return null;
-    const market = structureSide(priors);
-    const bounce = bounceFailed(recent, prev, cur);
-    if (bounce && inTrend(recent, bounce.side === "sell" ? "SELL" : "BUY")) return keptInMarket(bounce.side, bounce.state, market);
-    const real = cur.prog != null && cur.prog >= ENTRY_REAL_PROG;
-    const little = cur.absProg != null && cur.absProg <= ENTRY_LITTLE_PROG;
-    const prevSide = prev?.deltaSide === "BUY" || prev?.deltaSide === "SELL" ? prev.deltaSide : null;
-    const prevAccepted = !!prev && !!prevSide && prev.highDelta && prev.prog != null && prev.prog >= ENTRY_REAL_PROG && aggLeans(prev, prevSide) && passiveAgrees(prev, prevSide) && countDelta(recent, prevSide) >= 2;
-    if (prevAccepted && cur.highDelta && little) {
-      if (prevSide === "SELL" && cur.deltaSide === "BUY" && aggLeans(cur, "BUY") && passiveAbsorbs(cur, "BUY")) {
-        if (!inTrend(recent, "SELL") || !fadeStands(recent, cur, prev, "SELL")) return null;
-        return keptInMarket("buy", 3, market);
-      }
-      if (prevSide === "BUY" && cur.deltaSide === "SELL" && aggLeans(cur, "SELL") && passiveAbsorbs(cur, "SELL")) {
-        if (!inTrend(recent, "BUY") || !fadeStands(recent, cur, prev, "BUY")) return null;
-        return keptInMarket("sell", 3, market);
-      }
-    }
-    if (cur.highDelta && real) {
-      const effort = cur.deltaSide === "BUY" ? "BUY" : cur.deltaSide === "SELL" ? "SELL" : null;
-      const chip = effort === "BUY" ? "BUYERS" : effort === "SELL" ? "SELLERS" : null;
-      const side2 = chip === "BUYERS" ? "buy" : "sell";
-      const continued = chip && prevSignal && prevSignal.side === side2;
-      const took = effort === "BUY" ? buyersOwnClose(cur) : effort === "SELL" ? sellersOwnClose(cur) : false;
-      if (chip && effort && took && cur.chip === chip && priorsOwn(recent, chip) && !continued && passiveAgrees(cur, effort)) {
-        const joined = drifted(recent, effort) && joinStands(recent, effort) && trapAllowsJoin(recent, cur, effort) && levelAllowsJoin(recent, cur, effort);
-        if (joined) return keptInMarket(side2, 2, market);
-        if (!gaveTrendBack(recent, prev, cur, effort === "SELL" ? "BUY" : "SELL")) return null;
-      }
-    }
-    const responded = cur.prog != null && cur.prog >= ENTRY_RESPONSE_PROG && !cur.highDelta;
-    if (responded && buyersOwnClose(cur) && failedSideShown(recent, "SELLERS", "LOW")) {
-      const answered = drifted(recent, "SELL") && fadeStands(recent, cur, prev, "SELL") && trapAllowsFade(recent, cur, "SELL") && levelAllowsFade(recent, cur, "SELL");
-      if (answered) return keptInMarket("buy", 4, market);
-      if (!gaveTrendBack(recent, prev, cur, "SELL")) return null;
-    }
-    if (responded && sellersOwnClose(cur) && failedSideShown(recent, "BUYERS", "HIGH")) {
-      const answered = drifted(recent, "BUY") && fadeStands(recent, cur, prev, "BUY") && trapAllowsFade(recent, cur, "BUY") && levelAllowsFade(recent, cur, "BUY");
-      if (answered) return keptInMarket("sell", 4, market);
-      if (!gaveTrendBack(recent, prev, cur, "BUY")) return null;
-    }
-    const battleWon = cur.prog != null && cur.prog >= ENTRY_REAL_PROG && cur.strength !== "WEAK";
-    if (battleWon && buyersOwnClose(cur) && failedSideShown(recent, "SELLERS", "LOW") && !(prevSignal && prevSignal.side === "buy")) {
-      const answered = drifted(recent, "SELL") && fadeStands(recent, cur, prev, "SELL") && trapAllowsFade(recent, cur, "SELL") && levelAllowsFade(recent, cur, "SELL");
-      if (answered) return keptInMarket("buy", 4, market);
-      if (!gaveTrendBack(recent, prev, cur, "SELL")) return null;
-    }
-    if (battleWon && sellersOwnClose(cur) && failedSideShown(recent, "BUYERS", "HIGH") && !(prevSignal && prevSignal.side === "sell")) {
-      const answered = drifted(recent, "BUY") && fadeStands(recent, cur, prev, "BUY") && trapAllowsFade(recent, cur, "BUY") && levelAllowsFade(recent, cur, "BUY");
-      if (answered) return keptInMarket("sell", 4, market);
-      if (!gaveTrendBack(recent, prev, cur, "BUY")) return null;
-    }
-    if (cur.highDelta && real) {
-      if (sellersOwnClose(cur) && countWins(recent, "SELLERS_WIN") >= 2 && !(prevSignal && prevSignal.side === "sell")) {
-        const joined = drifted(recent, "SELL") && joinStands(recent, "SELL") && trapAllowsJoin(recent, cur, "SELL") && levelAllowsJoin(recent, cur, "SELL");
-        if (joined) return keptInMarket("sell", 2, market);
-        if (!gaveTrendBack(recent, prev, cur, "BUY")) return null;
-      }
-      if (buyersOwnClose(cur) && countWins(recent, "BUYERS_WIN") >= 2 && !(prevSignal && prevSignal.side === "buy")) {
-        const joined = drifted(recent, "BUY") && joinStands(recent, "BUY") && trapAllowsJoin(recent, cur, "BUY") && levelAllowsJoin(recent, cur, "BUY");
-        if (joined) return keptInMarket("buy", 2, market);
-        if (!gaveTrendBack(recent, prev, cur, "SELL")) return null;
-      }
-    }
-    if (cur.highDelta && real && buyersTook(cur) && triedButCouldnt(recent, "SELL")) {
-      const tookIt = inTrend(recent, "SELL") && fadeStands(recent, cur, prev, "SELL") && trapAllowsFade(recent, cur, "SELL") && levelAllowsFade(recent, cur, "SELL");
-      if (tookIt) return keptInMarket("buy", 5, market);
-      if (!gaveTrendBack(recent, prev, cur, "SELL")) return null;
-    }
-    if (cur.highDelta && real && sellersTook(cur) && triedButCouldnt(recent, "BUY")) {
-      const tookIt = inTrend(recent, "BUY") && fadeStands(recent, cur, prev, "BUY") && trapAllowsFade(recent, cur, "BUY") && levelAllowsFade(recent, cur, "BUY");
-      if (tookIt) return keptInMarket("sell", 5, market);
-      if (!gaveTrendBack(recent, prev, cur, "BUY")) return null;
-    }
-    const buyersLost = cur.highDelta && cur.deltaSide === "BUY" && cur.upside === "ASKS_HOLD" && aggLeans(cur, "BUY") && passiveAbsorbs(cur, "BUY");
-    const sellersLost = cur.highDelta && cur.deltaSide === "SELL" && cur.downside === "BIDS_HOLD" && aggLeans(cur, "SELL") && passiveAbsorbs(cur, "SELL");
-    const prevLostSame = prev && (buyersLost && prev.highDelta && prev.deltaSide === "BUY" && prev.upside === "ASKS_HOLD" || sellersLost && prev.highDelta && prev.deltaSide === "SELL" && prev.downside === "BIDS_HOLD");
-    if (!prevLostSame && sellersLost && countDelta(recent, "SELL") >= 3) {
-      if (!inTrend(recent, "SELL") || !fadeStands(recent, cur, prev, "SELL") || !trapAllowsFade(recent, cur, "SELL") || !levelAllowsFade(recent, cur, "SELL")) return null;
-      if (weakBounce(cur, prev, "SELL") || closeStillDown(cur, prev)) return keptInMarket("sell", 2, market);
-      return keptInMarket("buy", 1, market);
-    }
-    if (!prevLostSame && buyersLost && countDelta(recent, "BUY") >= 3) {
-      if (!inTrend(recent, "BUY") || !fadeStands(recent, cur, prev, "BUY") || !trapAllowsFade(recent, cur, "BUY") || !levelAllowsFade(recent, cur, "BUY")) return null;
-      if (weakBounce(cur, prev, "BUY")) return keptInMarket("buy", 2, market);
-      return keptInMarket("sell", 1, market);
-    }
-    if (prev && prevSide && cur.deltaSide === prevSide && cur.prog != null && cur.prog <= ENTRY_LITTLE_PROG) {
-      const stalledSide = prevSide;
-      const joining = stalledSide === "BUY" ? "SELL" : "BUY";
-      const prevMoved = prev.prog != null && prev.prog >= ENTRY_REAL_PROG && aggLeans(prev, stalledSide) && passiveAgrees(prev, stalledSide);
-      const otherAlreadyMoved = recent.some((row) => row.deltaSide === joining && row.prog != null && row.prog >= ENTRY_REAL_PROG);
-      const groups = fight(cur);
-      const stillExtending = stalledSide === "BUY" ? closeStillUp(cur, prev) : closeStillDown(cur, prev);
-      if (prevMoved && otherAlreadyMoved && (groups.asks || groups.bids) && !stillExtending) {
-        if (!drifted(recent, stalledSide) || !fadeStands(recent, cur, prev, stalledSide)) return null;
-        return keptInMarket(joining === "BUY" ? "buy" : "sell", 6, market);
-      }
-    }
-    if (prev && prevSide && cur.deltaSide === prevSide && known(prev.delta) && known(cur.delta) && known(prev.prog) && known(cur.prog)) {
-      const prevEffort = Math.abs(prev.delta);
-      const effortRatio = prevEffort > 0 ? Math.abs(cur.delta) / prevEffort : 0;
-      const sameEffort = effortRatio >= ENTRY_EFFORT_SAME_MIN && effortRatio <= ENTRY_EFFORT_SAME_MAX;
-      const responseOkBefore = prev.prog >= ENTRY_REAL_PROG;
-      const responseFaded = cur.prog < ENTRY_REAL_PROG && cur.prog < prev.prog * ENTRY_RESPONSE_FADE;
-      const fadedFight = prevSide === "BUY" ? fight(cur).aggBuyers && (fight(cur).asks || cur.upside === "BUYERS_WIN") : fight(cur).aggSellers && (fight(cur).bids || cur.downside === "SELLERS_WIN");
-      const stillExtending = prevSide === "BUY" ? closeStillUp(cur, prev) : closeStillDown(cur, prev);
-      if (sameEffort && responseOkBefore && responseFaded && fadedFight && !stillExtending) {
-        if (!inTrend(recent, prevSide) || !fadeStands(recent, cur, prev, prevSide)) return null;
-        return keptInMarket(prevSide === "BUY" ? "sell" : "buy", 7, market);
-      }
-    }
-    if (prev && trendContext(recent, "SELL") && prevStillTrend(prev, "SELL") && trendFailed(cur, "SELL") && closeCouldnt(cur, prev, "SELL") && trapAllowsFade(recent, cur, "SELL") && levelAllowsFade(recent, cur, "SELL") && !(prevSignal && prevSignal.side === "buy")) {
-      if (weakBounce(cur, prev, "SELL")) return keptInMarket("sell", 2, market);
-      return keptInMarket("buy", 8, market);
-    }
-    if (sellersFailedThenBuy(recent, prev, cur) && trapAllowsFade(recent, cur, "SELL") && !(prevSignal && prevSignal.side === "buy")) {
-      return keptInMarket("buy", 5, market);
-    }
-    const sellTurn = prev && !(prevSignal && prevSignal.side === "sell") && (trendContext(recent, "BUY") && prevStillTrend(prev, "BUY") && trendFailed(cur, "BUY") && closeCouldnt(cur, prev, "BUY") && trapAllowsFade(recent, cur, "BUY") && levelAllowsFade(recent, cur, "BUY") || gaveTrendBack(recent, prev, cur, "BUY"));
-    if (sellTurn) {
-      if (weakBounce(cur, prev, "BUY")) return keptInMarket("buy", 2, market);
-      return keptInMarket("sell", 8, market);
-    }
+  function decideEntry(cur, _prev, _priors, _prevSignal) {
+    if (!cur) return null;
+    if (cur.effortResponse !== "HIGH" || cur.responseEffort !== "LOW") return null;
+    if (cur.deltaSide === "BUY") return { side: "sell", state: 1 };
+    if (cur.deltaSide === "SELL") return { side: "buy", state: 1 };
     return null;
   }
   function lower(s) {
@@ -17413,13 +16947,6 @@ var process = globalThis.process || { env: {} };
     if (pct === 0) return "0%";
     return `${pct > 0 ? "+" : "\u2212"}${Math.abs(pct)}%`;
   }
-  function fmtNotional(n) {
-    if (!known(n)) return "\u2014";
-    const abs = Math.abs(n);
-    if (abs >= 1e6) return `${(abs / 1e6).toFixed(abs >= 1e7 ? 0 : 1)}M`;
-    if (abs >= 1e3) return `${Math.round(abs / 1e3)}K`;
-    return `${Math.round(abs)}`;
-  }
   function entryMarks(bars, liveTime, progress) {
     const marks = /* @__PURE__ */ new Map();
     if (!bars || bars.length < ENTRY_PRIOR_BARS + 1) return marks;
@@ -17428,32 +16955,23 @@ var process = globalThis.process || { env: {} };
     const reads = [];
     for (let i = 0; i < last; i++) reads.push(barEntryRead(bars, i, progress));
     let openSide = null;
-    let openState = null;
     for (let index = ENTRY_PRIOR_BARS; index < last; index++) {
       const cur = reads[index];
       const prev = reads[index - 1];
       const history = reads.slice(0, index);
-      const priors = history.slice(-ENTRY_PRIOR_BARS);
       const signal = decideEntry(cur, prev, history, openSide ? { side: openSide } : null);
       const stalled = cur.absProg != null && cur.absProg <= ENTRY_LITTLE_PROG && (openSide === "sell" && cur.downside === "SELLERS_WIN" || openSide === "buy" && cur.upside === "BUYERS_WIN");
       if (!signal) {
         if (stalled || openSide === "sell" && cur.upside === "BUYERS_WIN" || openSide === "buy" && cur.downside === "SELLERS_WIN") {
           openSide = null;
-          openState = null;
         }
         continue;
       }
       const time = bars[index].time;
-      const held = signal.side === openSide && (signal.state !== 5 || openState === 5);
-      if (!held && !marks.has(time)) {
+      if (signal.side !== openSide && !marks.has(time)) {
         const buy = signal.side === "buy";
         const word = buy ? "BUY" : "SELL";
-        const faded = buy ? "SELL" : "BUY";
-        const cant = signal.state === 2 ? null : closeCouldnt(cur, prev, faded) || effortCouldnt(priors, faded) === true ? faded === "SELL" ? "Sellers can't" : "Buyers can't" : null;
-        const trapped = signal.state === 1 || signal.state === 4 || signal.state === 5 || signal.state === 8 ? trendTrap(priors, cur) : null;
-        const trapLine = trapped === faded ? trapped === "SELL" ? "Sell trap" : "Buy trap" : null;
-        const seen = signal.state === 1 || signal.state === 4 || signal.state === 5 || signal.state === 8 ? levelSeen([...priors, cur]) : null;
-        const levelLine = !seen ? null : buy && seen.floor && !seen.ceiling ? cur.failDown || priors.some((row) => row.failDown) ? "Fail down at the floor" : "Floor held" : !buy && seen.ceiling && !seen.floor ? cur.failUp || priors.some((row) => row.failUp) ? "Fail up at the ceiling" : "Ceiling held" : null;
+        const faded = buy ? "sell" : "buy";
         marks.set(time, {
           side: signal.side,
           state: signal.state,
@@ -17463,17 +16981,13 @@ var process = globalThis.process || { env: {} };
           tip: [
             `${word} ${signal.state}`,
             ENTRY_DETAIL[signal.state],
-            ...cant ? [cant] : [],
-            ...trapLine ? [trapLine] : [],
-            ...levelLine ? [levelLine] : [],
+            `Fade ${faded} effort \xB7 E/R ${cur.effortResponse} \xB7 R/E ${cur.responseEffort}`,
             `Agg ${fmtSignedPct(cur.agg)} \xB7 Pas ${fmtSignedPct(cur.pas)}`,
-            `A repl ${fmtNotional(cur.askRepl)} \xB7 B repl ${fmtNotional(cur.bidRepl)}`,
             `Upside ${lower(cur.upside)} \xB7 downside ${lower(cur.downside)}`
           ].join("\n")
         });
       }
       openSide = signal.side;
-      openState = signal.state;
     }
     return marks;
   }

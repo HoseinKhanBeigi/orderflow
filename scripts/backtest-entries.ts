@@ -252,8 +252,8 @@ async function main(): Promise<void> {
   }
 
   const mid = (minTime + maxTime) / 2;
-  const byKey = [1, 2, 3, 4, 5, 6, 7, 8].flatMap((s) => [`B${s}`, `S${s}`]).map((k) => summarize(k, all.filter((t) => t.key === k), mid));
-  const byState = [1, 2, 3, 4, 5, 6, 7, 8].map((s) => summarize(`State ${s}`, all.filter((t) => t.state === s), mid));
+  const byKey = ['B1', 'S1'].map((k) => summarize(k, all.filter((t) => t.key === k), mid));
+  const byState = [1].map((s) => summarize(`State ${s}`, all.filter((t) => t.state === s), mid));
   const totals = [
     summarize('All marks', all, mid),
     summarize('Baseline: every candle long', baseline.filter((t) => t.side === 'buy'), mid),

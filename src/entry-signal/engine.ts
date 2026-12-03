@@ -1,27 +1,23 @@
 /**
- * Candle entry script: marks closed candles as BUY/SELL 1–8.
+ * Candle entry script: one setup from E/R HIGH + R/E LOW.
  *
- * Ported from public/app.js so the browser chart, the alerts and the backtest
- * all run the same rules. Inputs are closed footprint bars (quote notional
- * buy/sell totals + OHLC) and the delta-progress rows for the same bars.
+ * E/R HIGH and R/E LOW mean the candle's effort was inefficient (lots of delta,
+ * little progress). The mark fades that effort side: buy effort → SELL 1,
+ * sell effort → BUY 1. Other states are removed.
+ *
+ * Inputs are closed footprint bars and the delta-progress rows for the same bars.
  * Nothing here reads a later candle than the one being marked.
  */
 
 export const ENTRY_LITTLE_PROG = 0.25;
 export const ENTRY_REAL_PROG = 0.5;
-export const ENTRY_RESPONSE_PROG = 0.8;
 export const ENTRY_PRIOR_BARS = 6;
-/** A state needs at least this many of those candles before the signal candle counts. */
+/** Warm-up candles before the first mark can print. */
 export const ENTRY_CONTEXT_MIN = 5;
 /** Aggressive imbalance has to lean at least this far, or the tape is still two-sided. */
 export const ENTRY_AGG_LEAN = 0.08;
 /** A response can carry a little refill against it. Past this, the book absorbed the move. */
 export const ENTRY_PAS_GIVE = 0.2;
-/** Current |delta| inside this band of the previous candle counts as the same effort. */
-export const ENTRY_EFFORT_SAME_MIN = 0.7;
-export const ENTRY_EFFORT_SAME_MAX = 1.15;
-/** Response has faded when it is under half the previous candle's progress. */
-export const ENTRY_RESPONSE_FADE = 0.5;
 /**
  * A close inside this band did not extend the move.
  * 13 Nov 14:00 closed about 3 bp lower and was still the failure. A clearly lower close is not.
@@ -33,18 +29,11 @@ export const BATTLE_CLOSE_WIN = 0.55;
 /** Buy/sell power split closer than this = PAIR. */
 export const BATTLE_EVEN_GAP_PCT = 6;
 
-export type EntryState = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type EntryState = 1;
 export type EntrySide = 'buy' | 'sell';
 
 export const ENTRY_DETAIL: Record<EntryState, string> = {
-  1: 'high effort absorbed, book refilled',
-  2: 'high effort accepted, book did not refill',
-  3: 'effort flipped, book refilled, price stopped',
-  4: 'failed side, response held',
-  5: 'side tried, book held, other side took it',
-  6: 'effort stopped, open before the move',
-  7: 'same effort, response faded',
-  8: 'trend side could not move price',
+  1: 'E/R HIGH, R/E LOW — fade absorbed effort',
 };
 
 export interface EntryBar {
@@ -57,11 +46,13 @@ export interface EntryBar {
   totalSell?: number;
 }
 
-/** The three delta-progress fields the script reads. */
+/** Delta-progress fields the script reads. */
 export interface EntryProgressRow {
   deltaStrengthState?: string;
   deltaSide?: string;
   directionalProgressATR?: number | null;
+  effortResponseState?: string;
+  responseEffortState?: string;
 }
 
 export type UpOutcome = 'BUYERS_WIN' | 'ASKS_HOLD' | 'CONTESTED';
@@ -109,6 +100,10 @@ export interface EntryRead {
   failDown: boolean;
   /** Price went through that ceiling and the close came back below it. */
   failUp: boolean;
+  /** Effort÷Response state from delta-progress (HIGH = inefficient). */
+  effortResponse: string;
+  /** Response÷Effort state from delta-progress (LOW = inefficient). */
+  responseEffort: string;
 }
 
 export interface EntrySignal {
@@ -282,6 +277,8 @@ export function barEntryRead(bars: EntryBar[], index: number, progress: EntryPro
     high: Number.isFinite(bar.high) ? bar.high : null,
     low: Number.isFinite(bar.low) ? bar.low : null,
     ...levelFlags(bar, prior),
+    effortResponse: row.effortResponseState ?? 'UNAVAILABLE',
+    responseEffort: row.responseEffortState ?? 'UNAVAILABLE',
   };
 }
 
@@ -498,13 +495,7 @@ function structureSide(prior: EntryRead[]): EffortSide | null {
  * In a drop, sells stand and a buy has to be the sell failing or being taken.
  * In a rise, buys stand and a sell has to be the buy failing, a real response, or the join once the six have turned.
  */
-function keptInMarket(side: EntrySide, state: EntryState, market: EffortSide | null): EntrySignal | null {
-  const against = (market === 'SELL' && side === 'buy') || (market === 'BUY' && side === 'sell');
-  if (against) {
-    const buyOk = side === 'buy' && (state === 1 || state === 5 || state === 8);
-    const sellOk = side === 'sell' && (state === 1 || state === 2 || state === 4 || state === 5 || state === 8);
-    if (!buyOk && !sellOk) return null;
-  }
+function keptInMarket(side: EntrySide, state: EntryState, _market: EffortSide | null): EntrySignal | null {
   return { side, state };
 }
 
@@ -842,7 +833,7 @@ function bounceFailed(recent: EntryRead[], prev: EntryRead | null, cur: EntryRea
     && !responseClears(recent, prev, 'SELL')
     && (gaveBack == null || gaveBack <= ENTRY_CLOSE_FLAT)
   ) {
-    return { side: 'sell', state: 3 };
+    return { side: 'sell', state: 1 };
   }
   if (
     prev.deltaSide === 'SELL' && prev.downside === 'SELLERS_WIN'
@@ -852,7 +843,7 @@ function bounceFailed(recent: EntryRead[], prev: EntryRead | null, cur: EntryRea
     && !responseClears(recent, prev, 'BUY')
     && (gaveBack == null || gaveBack >= -ENTRY_CLOSE_FLAT)
   ) {
-    return { side: 'buy', state: 3 };
+    return { side: 'buy', state: 1 };
   }
   return null;
 }
@@ -907,192 +898,19 @@ function levelAllowsJoin(recent: EntryRead[], cur: EntryRead, joining: EffortSid
 }
 
 /**
- * One entry from the last closed candle. The 6 candles before it are read first.
- * Effort is the aggressive imbalance. The book is passive imbalance and A/B replenishment.
- * 1 that side was already pushing, then this candle's effort is absorbed.
- * 2 that side already owns the setup, then this candle's effort is accepted.
- * 3 that side's effort was accepted in the setup, this candle flips and the book refills.
- * 4 that side already failed in the setup, then this candle's response holds.
- * 5 that side tried across the setup and the book held, then the other side takes it.
- * 6 that side's effort just stopped progressing, so the other side is opened before its candles start.
- * 7 effort stays about the same as the previous candle and the response fades, so the other side is opened on this candle.
- * 8 the trend is down and aggressive sellers plus asks cannot push price down, so this candle is a buy.
- *    The trend is up and aggressive buyers plus bids cannot push price up, so this candle is a sell.
- * Every state reads that same trend. A downtrend is sellers and asks. An uptrend is buyers and bids.
- * Fades need the trend they are fading. A push with the move needs that side's trend.
- * Sellers can't means a downtrend whose sellers and asks did not get the close down.
- * Buyers can't means an uptrend whose buyers and bids did not get the close up.
- * A fade stands when that side already can't, or when this candle is that failure.
- * A join stays quiet when that side already can't.
- * S trap is a downtrend that took the prior low and closed back up. B trap is the mirror.
- * States 1, 4, 5, and 8 stand with that trap. State 2 stays quiet when its side was trapped.
- * A floor is a low the bids have already held. A ceiling is a high the asks have already held.
- * Fail down is a break of the floor whose close comes back. Fail up is the mirror.
- * A buy fade stands at the floor. A sell fade stands at the ceiling. A join stays quiet into that level.
+ * One setup: E/R HIGH and R/E LOW on this candle.
+ * That is inefficient effort — fade it. Buy effort → SELL 1. Sell effort → BUY 1.
  */
 export function decideEntry(
   cur: EntryRead | null,
-  prev: EntryRead | null,
-  priors: EntryRead[],
-  prevSignal: { side: EntrySide } | null,
+  _prev: EntryRead | null,
+  _priors: EntryRead[],
+  _prevSignal: { side: EntrySide } | null,
 ): EntrySignal | null {
-  const recent = cur ? setupContext(priors) : null;
-  if (!cur || !recent) return null;
-  const market = structureSide(priors);
-  const bounce = bounceFailed(recent, prev, cur);
-  if (bounce && inTrend(recent, bounce.side === 'sell' ? 'SELL' : 'BUY')) return keptInMarket(bounce.side, bounce.state, market);
-  const real = cur.prog != null && cur.prog >= ENTRY_REAL_PROG;
-  const little = cur.absProg != null && cur.absProg <= ENTRY_LITTLE_PROG;
-  const prevSide = prev?.deltaSide === 'BUY' || prev?.deltaSide === 'SELL' ? prev.deltaSide : null;
-  const prevAccepted = !!prev && !!prevSide && prev.highDelta && prev.prog != null && prev.prog >= ENTRY_REAL_PROG
-    && aggLeans(prev, prevSide) && passiveAgrees(prev, prevSide)
-    && countDelta(recent, prevSide) >= 2;
-
-  if (prevAccepted && cur.highDelta && little) {
-    if (prevSide === 'SELL' && cur.deltaSide === 'BUY' && aggLeans(cur, 'BUY') && passiveAbsorbs(cur, 'BUY')) {
-      if (!inTrend(recent, 'SELL') || !fadeStands(recent, cur, prev, 'SELL')) return null;
-      return keptInMarket('buy', 3, market);
-    }
-    if (prevSide === 'BUY' && cur.deltaSide === 'SELL' && aggLeans(cur, 'SELL') && passiveAbsorbs(cur, 'SELL')) {
-      if (!inTrend(recent, 'BUY') || !fadeStands(recent, cur, prev, 'BUY')) return null;
-      return keptInMarket('sell', 3, market);
-    }
-  }
-
-  if (cur.highDelta && real) {
-    const effort = cur.deltaSide === 'BUY' ? 'BUY' : cur.deltaSide === 'SELL' ? 'SELL' : null;
-    const chip = effort === 'BUY' ? 'BUYERS' : effort === 'SELL' ? 'SELLERS' : null;
-    const side: EntrySide = chip === 'BUYERS' ? 'buy' : 'sell';
-    const continued = chip && prevSignal && prevSignal.side === side;
-    const took = effort === 'BUY' ? buyersOwnClose(cur) : effort === 'SELL' ? sellersOwnClose(cur) : false;
-    if (chip && effort && took && cur.chip === chip && priorsOwn(recent, chip) && !continued && passiveAgrees(cur, effort)) {
-      const joined = drifted(recent, effort) && joinStands(recent, effort) && trapAllowsJoin(recent, cur, effort) && levelAllowsJoin(recent, cur, effort);
-      if (joined) return keptInMarket(side, 2, market);
-      if (!gaveTrendBack(recent, prev, cur, effort === 'SELL' ? 'BUY' : 'SELL')) return null;
-    }
-  }
-
-  const responded = cur.prog != null && cur.prog >= ENTRY_RESPONSE_PROG && !cur.highDelta;
-  if (responded && buyersOwnClose(cur) && failedSideShown(recent, 'SELLERS', 'LOW')) {
-    const answered = drifted(recent, 'SELL') && fadeStands(recent, cur, prev, 'SELL') && trapAllowsFade(recent, cur, 'SELL') && levelAllowsFade(recent, cur, 'SELL');
-    if (answered) return keptInMarket('buy', 4, market);
-    if (!gaveTrendBack(recent, prev, cur, 'SELL')) return null;
-  }
-  if (responded && sellersOwnClose(cur) && failedSideShown(recent, 'BUYERS', 'HIGH')) {
-    const answered = drifted(recent, 'BUY') && fadeStands(recent, cur, prev, 'BUY') && trapAllowsFade(recent, cur, 'BUY') && levelAllowsFade(recent, cur, 'BUY');
-    if (answered) return keptInMarket('sell', 4, market);
-    if (!gaveTrendBack(recent, prev, cur, 'BUY')) return null;
-  }
-
-  const battleWon = cur.prog != null && cur.prog >= ENTRY_REAL_PROG && cur.strength !== 'WEAK';
-  if (battleWon && buyersOwnClose(cur) && failedSideShown(recent, 'SELLERS', 'LOW') && !(prevSignal && prevSignal.side === 'buy')) {
-    const answered = drifted(recent, 'SELL') && fadeStands(recent, cur, prev, 'SELL') && trapAllowsFade(recent, cur, 'SELL') && levelAllowsFade(recent, cur, 'SELL');
-    if (answered) return keptInMarket('buy', 4, market);
-    if (!gaveTrendBack(recent, prev, cur, 'SELL')) return null;
-  }
-  if (battleWon && sellersOwnClose(cur) && failedSideShown(recent, 'BUYERS', 'HIGH') && !(prevSignal && prevSignal.side === 'sell')) {
-    const answered = drifted(recent, 'BUY') && fadeStands(recent, cur, prev, 'BUY') && trapAllowsFade(recent, cur, 'BUY') && levelAllowsFade(recent, cur, 'BUY');
-    if (answered) return keptInMarket('sell', 4, market);
-    if (!gaveTrendBack(recent, prev, cur, 'BUY')) return null;
-  }
-  // State 2 needs the delta on the same side as the trade, and at least two of the
-  // setup candles already won that battle. A heavy SELL candle that closed high stays a fade.
-  if (cur.highDelta && real) {
-    if (sellersOwnClose(cur) && countWins(recent, 'SELLERS_WIN') >= 2 && !(prevSignal && prevSignal.side === 'sell')) {
-      const joined = drifted(recent, 'SELL') && joinStands(recent, 'SELL') && trapAllowsJoin(recent, cur, 'SELL') && levelAllowsJoin(recent, cur, 'SELL');
-      if (joined) return keptInMarket('sell', 2, market);
-      if (!gaveTrendBack(recent, prev, cur, 'BUY')) return null;
-    }
-    if (buyersOwnClose(cur) && countWins(recent, 'BUYERS_WIN') >= 2 && !(prevSignal && prevSignal.side === 'buy')) {
-      const joined = drifted(recent, 'BUY') && joinStands(recent, 'BUY') && trapAllowsJoin(recent, cur, 'BUY') && levelAllowsJoin(recent, cur, 'BUY');
-      if (joined) return keptInMarket('buy', 2, market);
-      if (!gaveTrendBack(recent, prev, cur, 'SELL')) return null;
-    }
-  }
-
-  if (cur.highDelta && real && buyersTook(cur) && triedButCouldnt(recent, 'SELL')) {
-    const tookIt = inTrend(recent, 'SELL') && fadeStands(recent, cur, prev, 'SELL') && trapAllowsFade(recent, cur, 'SELL') && levelAllowsFade(recent, cur, 'SELL');
-    if (tookIt) return keptInMarket('buy', 5, market);
-    if (!gaveTrendBack(recent, prev, cur, 'SELL')) return null;
-  }
-  if (cur.highDelta && real && sellersTook(cur) && triedButCouldnt(recent, 'BUY')) {
-    const tookIt = inTrend(recent, 'BUY') && fadeStands(recent, cur, prev, 'BUY') && trapAllowsFade(recent, cur, 'BUY') && levelAllowsFade(recent, cur, 'BUY');
-    if (tookIt) return keptInMarket('sell', 5, market);
-    if (!gaveTrendBack(recent, prev, cur, 'BUY')) return null;
-  }
-
-  const buyersLost = cur.highDelta && cur.deltaSide === 'BUY' && cur.upside === 'ASKS_HOLD' && aggLeans(cur, 'BUY') && passiveAbsorbs(cur, 'BUY');
-  const sellersLost = cur.highDelta && cur.deltaSide === 'SELL' && cur.downside === 'BIDS_HOLD' && aggLeans(cur, 'SELL') && passiveAbsorbs(cur, 'SELL');
-  const prevLostSame = prev && (
-    (buyersLost && prev.highDelta && prev.deltaSide === 'BUY' && prev.upside === 'ASKS_HOLD') ||
-    (sellersLost && prev.highDelta && prev.deltaSide === 'SELL' && prev.downside === 'BIDS_HOLD')
-  );
-  if (!prevLostSame && sellersLost && countDelta(recent, 'SELL') >= 3) {
-    if (!inTrend(recent, 'SELL') || !fadeStands(recent, cur, prev, 'SELL') || !trapAllowsFade(recent, cur, 'SELL') || !levelAllowsFade(recent, cur, 'SELL')) return null;
-    if (weakBounce(cur, prev, 'SELL') || closeStillDown(cur, prev)) return keptInMarket('sell', 2, market);
-    return keptInMarket('buy', 1, market);
-  }
-  if (!prevLostSame && buyersLost && countDelta(recent, 'BUY') >= 3) {
-    if (!inTrend(recent, 'BUY') || !fadeStands(recent, cur, prev, 'BUY') || !trapAllowsFade(recent, cur, 'BUY') || !levelAllowsFade(recent, cur, 'BUY')) return null;
-    // A higher close is not acceptance. Asks held, so the response stayed low. That is the sell.
-    if (weakBounce(cur, prev, 'BUY')) return keptInMarket('buy', 2, market);
-    return keptInMarket('sell', 1, market);
-  }
-
-  // The side that just moved does not progress on this candle. Open the other side
-  // here, before that side's move candles start. The other side must already have
-  // moved once inside the setup.
-  if (prev && prevSide && cur.deltaSide === prevSide && cur.prog != null && cur.prog <= ENTRY_LITTLE_PROG) {
-    const stalledSide = prevSide;
-    const joining = stalledSide === 'BUY' ? 'SELL' : 'BUY';
-    const prevMoved = prev.prog != null && prev.prog >= ENTRY_REAL_PROG && aggLeans(prev, stalledSide) && passiveAgrees(prev, stalledSide);
-    const otherAlreadyMoved = recent.some((row) => row.deltaSide === joining && row.prog != null && row.prog >= ENTRY_REAL_PROG);
-    const groups = fight(cur);
-    // A smaller push is not a fade while that side still gets a higher or lower close.
-    // 17 Nov 05:15 NEAR: buyers closed above 05:00, then price kept rising. Not a sell.
-    const stillExtending = stalledSide === 'BUY' ? closeStillUp(cur, prev) : closeStillDown(cur, prev);
-    if (prevMoved && otherAlreadyMoved && (groups.asks || groups.bids) && !stillExtending) {
-      if (!drifted(recent, stalledSide) || !fadeStands(recent, cur, prev, stalledSide)) return null;
-      return keptInMarket(joining === 'BUY' ? 'buy' : 'sell', 6, market);
-    }
-  }
-
-  // Same side, almost the same delta, and the response fell to under half.
-  // The fade is this candle, before the next candle spends the move.
-  if (prev && prevSide && cur.deltaSide === prevSide && known(prev.delta) && known(cur.delta) && known(prev.prog) && known(cur.prog)) {
-    const prevEffort = Math.abs(prev.delta);
-    const effortRatio = prevEffort > 0 ? Math.abs(cur.delta) / prevEffort : 0;
-    const sameEffort = effortRatio >= ENTRY_EFFORT_SAME_MIN && effortRatio <= ENTRY_EFFORT_SAME_MAX;
-    const responseOkBefore = prev.prog >= ENTRY_REAL_PROG;
-    const responseFaded = cur.prog < ENTRY_REAL_PROG && cur.prog < prev.prog * ENTRY_RESPONSE_FADE;
-    const fadedFight = prevSide === 'BUY'
-      ? fight(cur).aggBuyers && (fight(cur).asks || cur.upside === 'BUYERS_WIN')
-      : fight(cur).aggSellers && (fight(cur).bids || cur.downside === 'SELLERS_WIN');
-    const stillExtending = prevSide === 'BUY' ? closeStillUp(cur, prev) : closeStillDown(cur, prev);
-    if (sameEffort && responseOkBefore && responseFaded && fadedFight && !stillExtending) {
-      if (!inTrend(recent, prevSide) || !fadeStands(recent, cur, prev, prevSide)) return null;
-      return keptInMarket(prevSide === 'BUY' ? 'sell' : 'buy', 7, market);
-    }
-  }
-
-  // Trend context. A downtrend is judged by aggressive sellers and the asks:
-  // if they no longer get price down, buy on the candle that takes the close.
-  // An uptrend is judged by aggressive buyers and the bids, and the failure is a sell.
-  if (prev && trendContext(recent, 'SELL') && prevStillTrend(prev, 'SELL') && trendFailed(cur, 'SELL') && closeCouldnt(cur, prev, 'SELL') && trapAllowsFade(recent, cur, 'SELL') && levelAllowsFade(recent, cur, 'SELL') && !(prevSignal && prevSignal.side === 'buy')) {
-    if (weakBounce(cur, prev, 'SELL')) return keptInMarket('sell', 2, market);
-    return keptInMarket('buy', 8, market);
-  }
-  if (sellersFailedThenBuy(recent, prev, cur) && trapAllowsFade(recent, cur, 'SELL') && !(prevSignal && prevSignal.side === 'buy')) {
-    return keptInMarket('buy', 5, market);
-  }
-  const sellTurn = prev && !(prevSignal && prevSignal.side === 'sell') && (
-    (trendContext(recent, 'BUY') && prevStillTrend(prev, 'BUY') && trendFailed(cur, 'BUY') && closeCouldnt(cur, prev, 'BUY') && trapAllowsFade(recent, cur, 'BUY') && levelAllowsFade(recent, cur, 'BUY'))
-    || gaveTrendBack(recent, prev, cur, 'BUY')
-  );
-  if (sellTurn) {
-    if (weakBounce(cur, prev, 'BUY')) return keptInMarket('buy', 2, market);
-    return keptInMarket('sell', 8, market);
-  }
+  if (!cur) return null;
+  if (cur.effortResponse !== 'HIGH' || cur.responseEffort !== 'LOW') return null;
+  if (cur.deltaSide === 'BUY') return { side: 'sell', state: 1 };
+  if (cur.deltaSide === 'SELL') return { side: 'buy', state: 1 };
   return null;
 }
 
@@ -1118,7 +936,7 @@ function fmtNotional(n: number | null): string {
 /**
  * Closed candles the entry script would have taken, keyed by bar time.
  * `liveTime` is the open candle's time (it is skipped); pass null when every bar is closed.
- * A mark appears when the side changes. State 5 can still mark after a different state on the same side.
+ * A mark appears when the side changes.
  */
 export function entryMarks(
   bars: EntryBar[],
@@ -1132,47 +950,24 @@ export function entryMarks(
   const reads: EntryRead[] = [];
   for (let i = 0; i < last; i++) reads.push(barEntryRead(bars, i, progress));
   let openSide: EntrySide | null = null;
-  let openState: EntryState | null = null;
   for (let index = ENTRY_PRIOR_BARS; index < last; index++) {
     const cur = reads[index]!;
     const prev = reads[index - 1]!;
     const history = reads.slice(0, index);
-    const priors = history.slice(-ENTRY_PRIOR_BARS);
     const signal = decideEntry(cur, prev, history, openSide ? { side: openSide } : null);
     const stalled = cur.absProg != null && cur.absProg <= ENTRY_LITTLE_PROG
       && ((openSide === 'sell' && cur.downside === 'SELLERS_WIN') || (openSide === 'buy' && cur.upside === 'BUYERS_WIN'));
     if (!signal) {
       if (stalled || (openSide === 'sell' && cur.upside === 'BUYERS_WIN') || (openSide === 'buy' && cur.downside === 'SELLERS_WIN')) {
         openSide = null;
-        openState = null;
       }
       continue;
     }
     const time = bars[index]!.time;
-    const held = signal.side === openSide && (signal.state !== 5 || openState === 5);
-    if (!held && !marks.has(time)) {
+    if (signal.side !== openSide && !marks.has(time)) {
       const buy = signal.side === 'buy';
       const word = buy ? 'BUY' : 'SELL';
-      const faded: EffortSide = buy ? 'SELL' : 'BUY';
-      const cant = signal.state === 2
-        ? null
-        : closeCouldnt(cur, prev, faded) || effortCouldnt(priors, faded) === true
-          ? faded === 'SELL' ? "Sellers can't" : "Buyers can't"
-          : null;
-      const trapped = signal.state === 1 || signal.state === 4 || signal.state === 5 || signal.state === 8
-        ? trendTrap(priors, cur)
-        : null;
-      const trapLine = trapped === faded ? (trapped === 'SELL' ? 'Sell trap' : 'Buy trap') : null;
-      const seen = signal.state === 1 || signal.state === 4 || signal.state === 5 || signal.state === 8
-        ? levelSeen([...priors, cur])
-        : null;
-      const levelLine = !seen
-        ? null
-        : buy && seen.floor && !seen.ceiling
-          ? (cur.failDown || priors.some((row) => row.failDown) ? 'Fail down at the floor' : 'Floor held')
-          : !buy && seen.ceiling && !seen.floor
-            ? (cur.failUp || priors.some((row) => row.failUp) ? 'Fail up at the ceiling' : 'Ceiling held')
-            : null;
+      const faded = buy ? 'sell' : 'buy';
       marks.set(time, {
         side: signal.side,
         state: signal.state,
@@ -1182,17 +977,13 @@ export function entryMarks(
         tip: [
           `${word} ${signal.state}`,
           ENTRY_DETAIL[signal.state],
-          ...(cant ? [cant] : []),
-          ...(trapLine ? [trapLine] : []),
-          ...(levelLine ? [levelLine] : []),
+          `Fade ${faded} effort · E/R ${cur.effortResponse} · R/E ${cur.responseEffort}`,
           `Agg ${fmtSignedPct(cur.agg)} · Pas ${fmtSignedPct(cur.pas)}`,
-          `A repl ${fmtNotional(cur.askRepl)} · B repl ${fmtNotional(cur.bidRepl)}`,
           `Upside ${lower(cur.upside)} · downside ${lower(cur.downside)}`,
         ].join('\n'),
       });
     }
     openSide = signal.side;
-    openState = signal.state;
   }
   return marks;
 }
