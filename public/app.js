@@ -5038,16 +5038,16 @@ function deltaProgressRows(result, mode, dense) {
     `Effort÷Response: ${result.effortResponseState ?? 'UNAVAILABLE'}${result.effortResponsePercentile == null ? '' : ` · ${result.effortResponsePercentile.toFixed(0)}th pct`}${result.effortResponseRatio == null ? '' : ` · raw ${result.effortResponseRatio.toFixed(1)}`}`,
     `Response÷Effort: ${result.responseEffortState ?? 'UNAVAILABLE'}${result.responseEffortPercentile == null ? '' : ` · ${result.responseEffortPercentile.toFixed(0)}th pct`}${result.responseEffortRatio == null ? '' : ` · raw ${result.responseEffortRatio.toExponential(2)}`}`,
     `Expected response: ${result.expectedProgressATR == null ? 'unavailable' : `${result.expectedProgressATR.toFixed(3)} ATR`}`,
-    `Response got: ${result.responseGotPct == null ? 'unavailable' : `${result.responseGotPct}% of expected`}`,
+    `H/Delta: ${result.responseGotPct == null ? 'unavailable' : `${result.responseGotPct}%`}`,
     '',
     'E/R HIGH = inefficient · R/E HIGH = efficient · AGST = price vs delta',
-    `resp % = |progress ATR| / expected ATR for this effort (against = 0%, capped at ${RESPONSE_GOT_PCT_CAP}%)`,
+    `h/delta = candle response ratio`,
     'No-progress is not a long or short, and not absorption by itself.',
   ].join('\n');
   const rows = [];
   const got = result.responseGotPct == null || !Number.isFinite(result.responseGotPct)
     ? null
-    : (dense ? `R ${result.responseGotPct}%` : `resp ${result.responseGotPct}%`);
+    : (dense ? `HΔ ${result.responseGotPct}%` : `h/delta ${result.responseGotPct}%`);
   if (mode === 'EFFORT_RESPONSE') {
     if (strengthWord) {
       const side = result.deltaSide === 'BUY' ? (dense ? 'B ' : 'BUY ') : result.deltaSide === 'SELL' ? (dense ? 'S ' : 'SELL ') : '';

@@ -143,6 +143,10 @@ export interface DeltaProgressResult {
    * 100 ≈ got a normal response for this effort.
    */
   responseGotPct: number | null;
+  /** Full candle height incl. shadows as % of price: (high − low) / close × 100. */
+  candleHeightPct: number | null;
+  /** Candle height % divided by |delta ratio %|. */
+  candleHeightDeltaRatio: number | null;
   dataQuality: DeltaProgressQuality;
   atr: number | null;
   displacementRaw: number | null;
@@ -150,7 +154,7 @@ export interface DeltaProgressResult {
 }
 
 export interface DeltaLabelRow {
-  key: 'strength' | 'ratio' | 'progress' | 'effort' | 'effortLevel' | 'response' | 'responseGot' | 'effortResponse' | 'responseEffort';
+  key: 'strength' | 'ratio' | 'progress' | 'effort' | 'effortLevel' | 'response' | 'heightDelta' | 'effortResponse' | 'responseEffort';
   text: string;
   /** Higher priority survives dense zoom. */
   priority: number;
@@ -212,6 +216,28 @@ export function deltaRatioPercent(buy: number, sell: number): number | null {
   const total = buy + sell;
   if (!(total > 0)) return null;
   const ratio = ((buy - sell) / total) * 100;
+  return Number.isFinite(ratio) ? ratio : null;
+}
+
+export function candleHeightPct(bar: OhlcLike): number | null {
+  const high = Number(bar.high);
+  const low = Number(bar.low);
+  const close = Number(bar.close);
+  if (![high, low, close].every((n) => Number.isFinite(n)) || close <= 0 || high < low) return null;
+  const pct = ((high - low) / close) * 100;
+  return Number.isFinite(pct) ? pct : null;
+}
+
+export function candleHeightDeltaRatioOf(
+  candleHeightPctValue: number | null,
+  deltaRatioPct: number | null,
+  deltaRatioFloorPct = 1,
+): number | null {
+  if (candleHeightPctValue == null || !Number.isFinite(candleHeightPctValue)) return null;
+  if (deltaRatioPct == null || !Number.isFinite(deltaRatioPct)) return null;
+  const floor = deltaRatioFloorPct > 0 && Number.isFinite(deltaRatioFloorPct) ? deltaRatioFloorPct : 1;
+  const denom = Math.max(Math.abs(deltaRatioPct), floor);
+  const ratio = candleHeightPctValue / denom;
   return Number.isFinite(ratio) ? ratio : null;
 }
 
@@ -414,6 +440,8 @@ export function annotateDeltaProgress(
     const atr = ohlcOk ? priorAtr(bars, index, config.atrLookback, config.minAtrBars) : null;
     const disp = ohlcOk ? computeDisplacement(bar, { atr }) : null;
     const displacementRaw = disp && Number.isFinite(disp.displacementRaw) ? disp.displacementRaw : null;
+    const candleHeightPctValue = ohlcOk ? candleHeightPct(bar) : null;
+    const candleHeightDeltaRatio = candleHeightDeltaRatioOf(candleHeightPctValue, ratio);
     let directionalProgressATR: number | null = null;
     let priceProgressState: PriceProgressState = 'UNAVAILABLE';
     let progressMagnitude: ProgressMagnitude = null;
@@ -478,6 +506,8 @@ export function annotateDeltaProgress(
       responseEffortState: responseEffortRatioValue == null ? 'UNAVAILABLE' : 'INSUFFICIENT',
       expectedProgressATR: null,
       responseGotPct: null,
+      candleHeightPct: candleHeightPctValue,
+      candleHeightDeltaRatio,
       dataQuality,
       atr,
       displacementRaw,
@@ -557,6 +587,8 @@ function emptyResult(time: number, incomplete: boolean): DeltaProgressResult {
     responseEffortState: 'UNAVAILABLE',
     expectedProgressATR: null,
     responseGotPct: null,
+    candleHeightPct: null,
+    candleHeightDeltaRatio: null,
     dataQuality: 'UNAVAILABLE',
     atr: null,
     displacementRaw: null,
@@ -644,6 +676,12 @@ export function responseGotLabelText(result: DeltaProgressResult, dense = false)
   return dense ? `R ${result.responseGotPct}%` : `resp ${result.responseGotPct}%`;
 }
 
+/** Full candle height (with shadows) vs |delta ratio|. */
+export function candleHeightDeltaLabelText(result: DeltaProgressResult, dense = false): string | null {
+  if (result.candleHeightDeltaRatio == null || !Number.isFinite(result.candleHeightDeltaRatio)) return null;
+  return dense ? `HΔ ${result.candleHeightDeltaRatio.toFixed(2)}` : `H/Δ ${result.candleHeightDeltaRatio.toFixed(2)}`;
+}
+
 export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaProgressConfig = DEFAULT_DELTA_PROGRESS_CONFIG): string {
   const lines = [
     'DELTA / PROGRESS',
@@ -657,6 +695,8 @@ export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaP
     `Effort / result: ${result.effortResultState}`,
     `Effort÷Response: ${result.effortResponseState}${result.effortResponsePercentile == null ? '' : ` · ${result.effortResponsePercentile.toFixed(0)}th pct`}${result.effortResponseRatio == null ? '' : ` · raw ${result.effortResponseRatio.toFixed(1)}`}`,
     `Response÷Effort: ${result.responseEffortState}${result.responseEffortPercentile == null ? '' : ` · ${result.responseEffortPercentile.toFixed(0)}th pct`}${result.responseEffortRatio == null ? '' : ` · raw ${result.responseEffortRatio.toExponential(2)}`}`,
+    `Candle height: ${result.candleHeightPct == null ? 'unavailable' : `${result.candleHeightPct.toFixed(2)}% of price`}`,
+    `Height÷Delta: ${result.candleHeightDeltaRatio == null ? 'unavailable' : result.candleHeightDeltaRatio.toFixed(2)}`,
     `Expected response: ${result.expectedProgressATR == null ? 'unavailable' : `${result.expectedProgressATR.toFixed(3)} ATR`}`,
     `Response got: ${result.responseGotPct == null ? 'unavailable' : `${result.responseGotPct}% of expected`}`,
     `Data: ${result.dataQuality}`,
@@ -666,6 +706,7 @@ export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaP
     `Low progress ≤ ${config.lowProgressAtr} ATR`,
     `E/R = |Δ| / max(|progress ATR|, ${config.effortResponseProgressFloor}) · HIGH = inefficient`,
     `R/E = |progress ATR| / max(|Δ|, ${config.responseEffortDeltaFloor}) · HIGH = efficient`,
+    'H/Δ = ((high − low) / close × 100) / max(|delta ratio %|, 1)',
     `resp % = |progress ATR| / expected ATR for this effort (against = 0%, capped at ${RESPONSE_GOT_PCT_CAP}%)`,
     'AGST = price moved against delta',
     '',
@@ -693,12 +734,12 @@ export function deltaProgressLabelRows(
   if (mode === 'EFFORT_RESPONSE') {
     const effortLevel = effortLevelLabelText(result, dense);
     const response = responseLabelText(result.priceProgressState, dense);
-    const got = responseGotLabelText(result, dense);
+    const heightDelta = candleHeightDeltaLabelText(result, dense);
     const er = effortResponseLabelText(result.effortResponseState, dense);
     const re = responseEffortLabelText(result.responseEffortState, dense);
     if (effortLevel) rows.push({ key: 'effortLevel', text: effortLevel, priority: 100, tip });
     if (response) rows.push({ key: 'response', text: response, priority: 90, tip });
-    if (got) rows.push({ key: 'responseGot', text: got, priority: 85, tip });
+    if (heightDelta) rows.push({ key: 'heightDelta', text: heightDelta, priority: 85, tip });
     if (er) rows.push({ key: 'effortResponse', text: er, priority: 80, tip });
     if (re) rows.push({ key: 'responseEffort', text: re, priority: 70, tip });
     return rows;
@@ -708,7 +749,7 @@ export function deltaProgressLabelRows(
   const ratio = result.deltaRatioPercent == null ? null : `ΔR ${fmtRatio(result.deltaRatioPercent)}`;
   const progress = result.directionalProgressATR == null ? null : `PROG ${fmtProg(result.directionalProgressATR)}`;
   const effort = effortLabelText(result.effortResultState, dense);
-  const got = responseGotLabelText(result, dense);
+  const heightDelta = candleHeightDeltaLabelText(result, dense);
 
   if (mode === 'COMPACT') {
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
@@ -722,7 +763,7 @@ export function deltaProgressLabelRows(
     }
     if (ratio) rows.push({ key: 'ratio', text: ratio, priority: 90, tip });
     if (progress && !dense) rows.push({ key: 'progress', text: progress, priority: 50, tip });
-    if (got && !dense) rows.push({ key: 'responseGot', text: got, priority: 55, tip });
+    if (heightDelta && !dense) rows.push({ key: 'heightDelta', text: heightDelta, priority: 55, tip });
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
   }
 
@@ -732,7 +773,7 @@ export function deltaProgressLabelRows(
       strength: 0,
       ratio: 1,
       progress: 2,
-      responseGot: 3,
+      heightDelta: 3,
       effort: 4,
       effortLevel: 5,
       response: 6,
