@@ -4767,6 +4767,21 @@ function responseEffortRatioJs(absoluteDelta, directionalProgressATR, deltaFloor
   return Number.isFinite(ratio) ? ratio : null;
 }
 
+function candleBodyPctJs(open, close) {
+  if (![open, close].every(Number.isFinite) || close <= 0) return null;
+  const pct = (Math.abs(close - open) / close) * 100;
+  return Number.isFinite(pct) ? pct : null;
+}
+
+function candleBodyDeltaRatioJs(bodyPct, deltaRatioPct, floorPct = 1) {
+  if (bodyPct == null || !Number.isFinite(bodyPct)) return null;
+  if (deltaRatioPct == null || !Number.isFinite(deltaRatioPct)) return null;
+  const floor = floorPct > 0 && Number.isFinite(floorPct) ? floorPct : 1;
+  const denom = Math.max(Math.abs(deltaRatioPct), floor);
+  const ratio = bodyPct / denom;
+  return Number.isFinite(ratio) ? ratio : null;
+}
+
 function medianOfJs(values) {
   if (!values.length) return null;
   const sorted = values.slice().sort((a, b) => a - b);
@@ -4851,6 +4866,8 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
       responseEffortState: 'UNAVAILABLE',
       expectedProgressATR: null,
       responseGotPct: null,
+      candleBodyPct: null,
+      candleBodyDeltaRatio: null,
       dataQuality: quality === 'STALE' ? 'STALE' : 'UNAVAILABLE',
       incomplete,
     };
@@ -4918,6 +4935,8 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
       directionalProgressATR,
       cfg.responseEffortDeltaFloor,
     );
+    const bodyPct = candleBodyPctJs(bar.open, bar.close);
+    const bodyDeltaRatio = candleBodyDeltaRatioJs(bodyPct, ratio);
     return {
       time: bar.time,
       delta,
@@ -4937,6 +4956,8 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
       responseEffortState: responseEffortRatio == null ? 'UNAVAILABLE' : 'INSUFFICIENT',
       expectedProgressATR: null,
       responseGotPct: null,
+      candleBodyPct: bodyPct,
+      candleBodyDeltaRatio: bodyDeltaRatio,
       dataQuality: deltaStrengthState === 'INSUFFICIENT_DATA' || priceProgressState === 'INSUFFICIENT_DATA' ? 'INSUFFICIENT_DATA' : quality,
       incomplete,
     };
@@ -5037,17 +5058,17 @@ function deltaProgressRows(result, mode, dense) {
     `Effort / result: ${result.effortResultState}`,
     `Effort÷Response: ${result.effortResponseState ?? 'UNAVAILABLE'}${result.effortResponsePercentile == null ? '' : ` · ${result.effortResponsePercentile.toFixed(0)}th pct`}${result.effortResponseRatio == null ? '' : ` · raw ${result.effortResponseRatio.toFixed(1)}`}`,
     `Response÷Effort: ${result.responseEffortState ?? 'UNAVAILABLE'}${result.responseEffortPercentile == null ? '' : ` · ${result.responseEffortPercentile.toFixed(0)}th pct`}${result.responseEffortRatio == null ? '' : ` · raw ${result.responseEffortRatio.toExponential(2)}`}`,
-    `Expected response: ${result.expectedProgressATR == null ? 'unavailable' : `${result.expectedProgressATR.toFixed(3)} ATR`}`,
-    `H/Delta: ${result.responseGotPct == null ? 'unavailable' : `${result.responseGotPct}%`}`,
+    `Body: ${result.candleBodyPct == null ? 'unavailable' : `${result.candleBodyPct.toFixed(2)}% of price`}`,
+    `Body÷Delta: ${result.candleBodyDeltaRatio == null ? 'unavailable' : result.candleBodyDeltaRatio.toFixed(2)}`,
     '',
     'E/R HIGH = inefficient · R/E HIGH = efficient · AGST = price vs delta',
-    `h/delta = candle response ratio`,
+    `B/Δ = (|close-open| / close × 100) / max(|delta ratio %|, 1)`,
     'No-progress is not a long or short, and not absorption by itself.',
   ].join('\n');
   const rows = [];
-  const got = result.responseGotPct == null || !Number.isFinite(result.responseGotPct)
+  const bodyDelta = result.candleBodyDeltaRatio == null || !Number.isFinite(result.candleBodyDeltaRatio)
     ? null
-    : (dense ? `HΔ ${result.responseGotPct}%` : `h/delta ${result.responseGotPct}%`);
+    : (dense ? `BΔ ${result.candleBodyDeltaRatio.toFixed(2)}` : `B/Δ ${result.candleBodyDeltaRatio.toFixed(2)}`);
   if (mode === 'EFFORT_RESPONSE') {
     if (strengthWord) {
       const side = result.deltaSide === 'BUY' ? (dense ? 'B ' : 'BUY ') : result.deltaSide === 'SELL' ? (dense ? 'S ' : 'SELL ') : '';
@@ -5063,7 +5084,7 @@ function deltaProgressRows(result, mode, dense) {
             ? (dense ? 'AGST' : 'AGAINST')
             : null;
     if (response) rows.push({ key: 'response', text: `${dense ? 'R' : 'RESPONSE'} ${response}`, priority: 90, tip });
-    if (got) rows.push({ key: 'responseGot', text: got, priority: 85, tip });
+    if (bodyDelta) rows.push({ key: 'bodyDelta', text: bodyDelta, priority: 85, tip });
     const er = result.effortResponseState === 'LOW'
       ? (dense ? 'ER L' : 'E/R LOW')
       : result.effortResponseState === 'NORMAL'
@@ -5098,10 +5119,10 @@ function deltaProgressRows(result, mode, dense) {
     }
     if (ratio) rows.push({ key: 'ratio', text: ratio, priority: 90, tip });
     if (progress && !dense) rows.push({ key: 'progress', text: progress, priority: 50, tip });
-    if (got && !dense) rows.push({ key: 'responseGot', text: got, priority: 55, tip });
+    if (bodyDelta && !dense) rows.push({ key: 'bodyDelta', text: bodyDelta, priority: 55, tip });
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
   }
-  const order = { strength: 0, ratio: 1, progress: 2, responseGot: 3, effort: 4 };
+  const order = { strength: 0, ratio: 1, progress: 2, bodyDelta: 3, effort: 4 };
   return rows.sort((a, b) => b.priority - a.priority).slice(0, dense ? 2 : 5).sort((a, b) => order[a.key] - order[b.key]);
 }
 
@@ -5118,7 +5139,7 @@ function drawDeltaProgressLabels(ctx, result, cx, footY, maxW) {
   rows.forEach((row) => {
     // ΔR (and strength) — larger / heavier; other rows stay compact
     const isDeltaMetric = row.key === 'ratio' || row.key === 'strength';
-    const isEffortResponse = row.key === 'effortLevel' || row.key === 'response' || row.key === 'responseGot' || row.key === 'effortResponse' || row.key === 'responseEffort';
+    const isEffortResponse = row.key === 'effortLevel' || row.key === 'response' || row.key === 'bodyDelta' || row.key === 'effortResponse' || row.key === 'responseEffort';
     const fontPx = isDeltaMetric ? (dense ? 13 : 15) : isEffortResponse ? (dense ? 10 : 11) : (dense ? 8 : 9);
     const fontWt = isDeltaMetric ? 800 : isEffortResponse ? 700 : 600;
     const lineH = isDeltaMetric ? DELTA_LABEL_LINE_H + 5 : isEffortResponse ? DELTA_LABEL_LINE_H + 3 : DELTA_LABEL_LINE_H;
@@ -5127,8 +5148,8 @@ function drawDeltaProgressLabels(ctx, result, cx, footY, maxW) {
     yCursor += lineH;
     top = top == null ? y - 7 : top;
     bottom = y + 7;
-    const color = row.key === 'responseGot'
-      ? (result.responseGotPct == null ? '#94a3b8' : result.responseGotPct >= 80 ? '#86efac' : result.responseGotPct >= 40 ? '#fbbf24' : '#fca5a5')
+    const color = row.key === 'bodyDelta'
+      ? '#93c5fd'
       : row.key === 'effortResponse'
       ? (result.effortResponseState === 'LOW' ? '#86efac'
         : result.effortResponseState === 'HIGH' || result.effortResponseState === 'AGAINST' ? '#fca5a5'

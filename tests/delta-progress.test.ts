@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   annotateDeltaProgress,
-  candleHeightDeltaRatioOf,
-  candleHeightPct,
+  candleBodyDeltaRatioOf,
+  candleBodyPct,
   deltaLabelYOffsets,
   deltaProgressLabelRows,
   deltaRatioPercent,
@@ -91,9 +91,9 @@ describe('delta ratio', () => {
   });
 
   it('computes wick-inclusive candle height vs price and delta ratio', () => {
-    expect(candleHeightPct({ open: 100, high: 110, low: 100, close: 100 })).toBeCloseTo(10, 6);
-    expect(candleHeightDeltaRatioOf(10, 50)).toBeCloseTo(0.2, 6);
-    expect(candleHeightDeltaRatioOf(10, 0)).toBeCloseTo(10, 6);
+    expect(candleBodyPct({ open: 100, high: 110, low: 100, close: 101 })).toBeCloseTo(0.990099, 6);
+    expect(candleBodyDeltaRatioOf(1, 50)).toBeCloseTo(0.02, 6);
+    expect(candleBodyDeltaRatioOf(1, 0)).toBeCloseTo(1, 6);
   });
 });
 
@@ -296,7 +296,7 @@ describe('below-candle labels', () => {
     const bars = historyThen({ open: 100, close: 100.02, high: 100.4, low: 99.6, totalBuy: 200, totalSell: 40 });
     const last = annotateDeltaProgress(bars, ready).at(-1)!;
     const metrics = deltaProgressLabelRows(last, 'METRICS');
-    expect(metrics.map((row) => row.key)).toEqual(['strength', 'ratio', 'progress', 'heightDelta', 'effort']);
+    expect(metrics.map((row) => row.key)).toEqual(['strength', 'ratio', 'progress', 'bodyDelta', 'effort']);
     expect(metrics.some((row) => row.text.includes('BUYER NP') || row.text.includes('BUY Δ'))).toBe(true);
     expect(deltaProgressLabelRows(last, 'OFF')).toEqual([]);
   });
@@ -313,20 +313,20 @@ describe('below-candle labels', () => {
     expect(dense.every((row) => row.key === 'effort' || row.key === 'ratio' || row.key === 'strength')).toBe(true);
   });
 
-  it('effort/response mode shows effort, response, H/Δ, E/R, and R/E labels', () => {
+  it('effort/response mode shows effort, response, B/Δ, E/R, and R/E labels', () => {
     const bars = longHistoryThen({ open: 100, close: 100.02, high: 100.4, low: 99.6, totalBuy: 200, totalSell: 40 });
     const last = annotateDeltaProgress(bars, ready).at(-1)!;
     const rows = deltaProgressLabelRows(last, 'EFFORT_RESPONSE');
-    expect(rows.map((row) => row.key)).toEqual(['effortLevel', 'response', 'heightDelta', 'effortResponse', 'responseEffort']);
+    expect(rows.map((row) => row.key)).toEqual(['effortLevel', 'response', 'bodyDelta', 'effortResponse', 'responseEffort']);
     expect(rows[0]!.text).toMatch(/^EFFORT BUY /);
     expect(rows[1]!.text).toMatch(/^RESPONSE /);
-    expect(rows[2]!.text).toMatch(/^H\/Δ \d+\.\d{2}/);
+    expect(rows[2]!.text).toMatch(/^B\/Δ \d+\.\d{2}/);
     expect(rows[3]!.text).toMatch(/^E\/R /);
     expect(rows[4]!.text).toMatch(/^R\/E /);
     const dense = deltaProgressLabelRows(last, 'EFFORT_RESPONSE', { dense: true });
     expect(dense[0]!.text).toMatch(/^E B /);
     expect(dense[1]!.text).toMatch(/^R /);
-    expect(dense[2]!.text).toMatch(/^HΔ \d+\.\d{2}/);
+    expect(dense[2]!.text).toMatch(/^BΔ \d+\.\d{2}/);
     expect(dense[3]!.text).toMatch(/^ER /);
     expect(dense[4]!.text).toMatch(/^RE /);
   });
@@ -414,7 +414,7 @@ describe('effort-to-response ratio', () => {
     expect(last.responseGotPct).toBe(0);
     expect(deltaProgressLabelRows(last, 'EFFORT_RESPONSE').some((row) => row.text === 'E/R AGST')).toBe(true);
     expect(deltaProgressLabelRows(last, 'EFFORT_RESPONSE').some((row) => row.text === 'R/E AGST')).toBe(true);
-    expect(deltaProgressLabelRows(last, 'EFFORT_RESPONSE').some((row) => row.text.startsWith('H/Δ '))).toBe(true);
+    expect(deltaProgressLabelRows(last, 'EFFORT_RESPONSE').some((row) => row.text.startsWith('B/Δ '))).toBe(true);
   });
 
   it('scores response got % against expected progress for this effort', () => {
