@@ -17054,6 +17054,43 @@ var process = globalThis.process || { env: {} };
     }
     return marks;
   }
+  function bookLabel(kind) {
+    if (kind === "SUPPORT") {
+      return {
+        kind,
+        text: "STRONG SUPPORT",
+        short: "S SUP",
+        color: "#60a5fa",
+        tip: "Strong support\nStrong sell effort. The bids held the close, and that effort did not reach a lower price."
+      };
+    }
+    return {
+      kind: "RESISTANCE",
+      text: "STRONG RESIST",
+      short: "S RES",
+      color: "#fbbf24",
+      tip: "Strong resistance\nStrong buy effort. The asks held the close, and that effort did not reach a higher price."
+    };
+  }
+  function strongBook(cur, prev) {
+    if (!cur.highDelta) return null;
+    if (cur.deltaSide === "SELL" && cur.downside === "BIDS_HOLD" && effortMissedResponse(cur, prev, "SELL")) return "SUPPORT";
+    if (cur.deltaSide === "BUY" && cur.upside === "ASKS_HOLD" && effortMissedResponse(cur, prev, "BUY")) return "RESISTANCE";
+    return null;
+  }
+  function bookMarks(bars, liveTime, progress) {
+    const marks = /* @__PURE__ */ new Map();
+    if (!bars || bars.length < 2) return marks;
+    const lastIsLive = liveTime != null && bars[bars.length - 1]?.time === liveTime;
+    const last = lastIsLive ? bars.length - 1 : bars.length;
+    const reads = [];
+    for (let i = 0; i < last; i++) reads.push(barEntryRead(bars, i, progress));
+    for (let index = 1; index < last; index++) {
+      const kind = strongBook(reads[index], reads[index - 1]);
+      if (kind) marks.set(bars[index].time, bookLabel(kind));
+    }
+    return marks;
+  }
   function levelLabel(kind) {
     if (kind === "FAIL_DOWN") {
       return {
@@ -17468,6 +17505,7 @@ var process = globalThis.process || { env: {} };
     catalog: FULL_WATCHLIST_CATALOG,
     entryMarks,
     couldntMarks,
+    bookMarks,
     trapMarks,
     levelMarks,
     ENTRY_DETAIL,

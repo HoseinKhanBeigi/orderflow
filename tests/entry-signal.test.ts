@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   barBattleVerdict,
   barEntryRead,
+  bookMarks,
   couldntMarks,
   decideEntry,
   entryMarks,
@@ -305,6 +306,75 @@ describe("sellers can't and buyers can't", () => {
     const bars = closes.map((close, i) => downBar(i, close, i === 6));
     const marks = couldntMarks(bars, 6, bars.map(() => ({ deltaSide: 'SELL', deltaStrengthState: 'WEAK', directionalProgressATR: 0.2 })));
     expect(marks.has(6)).toBe(false);
+  });
+});
+
+describe('strong support and strong resistance', () => {
+  function heldBid(time: number, close: number): EntryBar {
+    return {
+      time,
+      open: close,
+      high: close + 0.004,
+      low: close - 0.02,
+      close,
+      totalBuy: 30,
+      totalSell: 70,
+    };
+  }
+
+  function heldAsk(time: number, close: number): EntryBar {
+    return {
+      time,
+      open: close,
+      high: close + 0.02,
+      low: close - 0.004,
+      close,
+      totalBuy: 70,
+      totalSell: 30,
+    };
+  }
+
+  it('labels strong support when strong sell effort closes on the bids and price does not go lower', () => {
+    const bars = [heldBid(0, 3.5), heldBid(1, 3.505)];
+    const marks = bookMarks(bars, null, [
+      { deltaSide: 'SELL', deltaStrengthState: 'STRONG', directionalProgressATR: 0.2 },
+      { deltaSide: 'SELL', deltaStrengthState: 'STRONG', directionalProgressATR: 0.2 },
+    ]);
+    expect(marks.get(1)?.text).toBe('STRONG SUPPORT');
+    expect(marks.has(0)).toBe(false);
+  });
+
+  it('does not label support when the sell effort is not strong', () => {
+    const bars = [heldBid(0, 3.5), heldBid(1, 3.505)];
+    const marks = bookMarks(bars, null, bars.map(() => ({ deltaSide: 'SELL' as const, deltaStrengthState: 'NORMAL' as const, directionalProgressATR: 0.2 })));
+    expect(marks.size).toBe(0);
+  });
+
+  it('does not label support when the close still went lower', () => {
+    const bars = [heldBid(0, 3.5), heldBid(1, 3.48)];
+    const marks = bookMarks(bars, null, bars.map(() => ({ deltaSide: 'SELL' as const, deltaStrengthState: 'EXTREME' as const, directionalProgressATR: 0.2 })));
+    expect(marks.size).toBe(0);
+  });
+
+  it('labels strong resistance when strong buy effort closes on the asks and price does not go higher', () => {
+    const bars = [heldAsk(0, 3.55), heldAsk(1, 3.545)];
+    const marks = bookMarks(bars, null, [
+      { deltaSide: 'BUY', deltaStrengthState: 'STRONG', directionalProgressATR: 0.6 },
+      { deltaSide: 'BUY', deltaStrengthState: 'STRONG', directionalProgressATR: 0.2 },
+    ]);
+    expect(marks.get(1)?.text).toBe('STRONG RESIST');
+  });
+
+  it('does not label resistance when that buy effort already reached a real response', () => {
+    const bars = [heldAsk(0, 3.55), heldAsk(1, 3.545)];
+    const marks = bookMarks(bars, null, bars.map(() => ({ deltaSide: 'BUY' as const, deltaStrengthState: 'STRONG' as const, directionalProgressATR: 0.6 })));
+    expect(marks.size).toBe(0);
+  });
+
+  it('skips the live candle', () => {
+    const bars = [heldBid(0, 3.5), heldBid(1, 3.505)];
+    const marks = bookMarks(bars, 1, bars.map(() => ({ deltaSide: 'SELL' as const, deltaStrengthState: 'STRONG' as const, directionalProgressATR: 0.2 })));
+    expect(marks.has(1)).toBe(false);
   });
 });
 

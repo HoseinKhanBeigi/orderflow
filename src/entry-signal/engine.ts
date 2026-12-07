@@ -1096,6 +1096,64 @@ export function trapMarks(
   return marks;
 }
 
+/** Chart label for strong effort that the resting book held. */
+export interface BookMark {
+  kind: 'SUPPORT' | 'RESISTANCE';
+  text: string;
+  short: string;
+  color: string;
+  tip: string;
+}
+
+function bookLabel(kind: BookMark['kind']): BookMark {
+  if (kind === 'SUPPORT') {
+    return {
+      kind,
+      text: 'STRONG SUPPORT',
+      short: 'S SUP',
+      color: '#60a5fa',
+      tip: 'Strong support\nStrong sell effort. The bids held the close, and that effort did not reach a lower price.',
+    };
+  }
+  return {
+    kind: 'RESISTANCE',
+    text: 'STRONG RESIST',
+    short: 'S RES',
+    color: '#fbbf24',
+    tip: 'Strong resistance\nStrong buy effort. The asks held the close, and that effort did not reach a higher price.',
+  };
+}
+
+/**
+ * Strong support: strong sell effort, the bids held the close, and price did not go lower.
+ * Strong resistance: strong buy effort, the asks held the close, and price did not go higher.
+ * Weak or normal delta is not strong. A real price response is not a hold. The forming candle is skipped.
+ */
+function strongBook(cur: EntryRead, prev: EntryRead | null): BookMark['kind'] | null {
+  if (!cur.highDelta) return null;
+  if (cur.deltaSide === 'SELL' && cur.downside === 'BIDS_HOLD' && effortMissedResponse(cur, prev, 'SELL')) return 'SUPPORT';
+  if (cur.deltaSide === 'BUY' && cur.upside === 'ASKS_HOLD' && effortMissedResponse(cur, prev, 'BUY')) return 'RESISTANCE';
+  return null;
+}
+
+export function bookMarks(
+  bars: EntryBar[],
+  liveTime: number | null,
+  progress: EntryProgressRow[],
+): Map<number, BookMark> {
+  const marks = new Map<number, BookMark>();
+  if (!bars || bars.length < 2) return marks;
+  const lastIsLive = liveTime != null && bars[bars.length - 1]?.time === liveTime;
+  const last = lastIsLive ? bars.length - 1 : bars.length;
+  const reads: EntryRead[] = [];
+  for (let i = 0; i < last; i++) reads.push(barEntryRead(bars, i, progress));
+  for (let index = 1; index < last; index++) {
+    const kind = strongBook(reads[index]!, reads[index - 1]!);
+    if (kind) marks.set(bars[index]!.time, bookLabel(kind));
+  }
+  return marks;
+}
+
 /** Chart label for a defended floor or ceiling, or the failure of that level. */
 export interface LevelMark {
   kind: 'FLOOR' | 'CEILING' | 'FAIL_DOWN' | 'FAIL_UP';

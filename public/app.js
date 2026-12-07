@@ -2580,6 +2580,14 @@ function trapMarks(bars, liveTime) {
   return impl(bars, liveTime, rows);
 }
 
+/** Strong support: strong sell effort the bids held. Strong resistance: strong buy effort the asks held. */
+function bookMarks(bars, liveTime) {
+  const impl = window.OrderFlowClient?.bookMarks;
+  if (!impl || !bars?.length) return new Map();
+  const rows = annotateDeltaProgress(bars, { lastIsLive: bars[bars.length - 1]?.time === liveTime });
+  return impl(bars, liveTime, rows);
+}
+
 /** Floor, ceiling, and the failure of that level. Same rule as the entry states. */
 function levelMarks(bars, liveTime) {
   const impl = window.OrderFlowClient?.levelMarks;
@@ -5533,6 +5541,7 @@ function drawFootprint(symbol = selectedSymbol) {
   });
   const frByTime = buildFrByConfirmTime(lie);
   const couldntByTime = couldntMarks(bars, nowBucket);
+  const bookByTime = bookMarks(bars, nowBucket);
   const trapByTime = trapMarks(bars, nowBucket);
   const levelByTime = levelMarks(bars, nowBucket);
   const entryByTime = attachLiveFuelContext(symbol, entryMarks(bars, nowBucket, deltaProgress), bars, nowBucket);
@@ -5759,6 +5768,17 @@ function drawFootprint(symbol = selectedSymbol) {
       const y = Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.low) + 16));
       const levelHit = drawCouldntLabel(ctx, levelStory, cx, y, barWidth - 4);
       if (levelHit) view.microHits.push(levelHit);
+    }
+    const book = bookByTime.get(bar.time);
+    if (book) {
+      const support = book.kind === 'SUPPORT';
+      const lowTaken = levelStory || (levelMark && (levelMark.kind === 'FLOOR' || levelMark.kind === 'FAIL_DOWN'));
+      const highTaken = (couldnt ? 18 : 0) + (entry ? 18 : 0) + (levelMark && (levelMark.kind === 'CEILING' || levelMark.kind === 'FAIL_UP') ? 18 : 0);
+      const y = support
+        ? Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.low) + (lowTaken ? 34 : 16)))
+        : Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (16 + highTaken)));
+      const bookHit = drawCouldntLabel(ctx, book, cx, y, barWidth - 4);
+      if (bookHit) view.microHits.push(bookHit);
     }
   }
 
