@@ -17054,40 +17054,60 @@ var process = globalThis.process || { env: {} };
     }
     return marks;
   }
-  function bookLabel(kind) {
-    if (kind === "SUPPORT") {
-      return {
-        kind,
-        text: "STRONG SUPPORT",
-        short: "S SUP",
-        color: "#60a5fa",
-        tip: "Strong support\nStrong sell effort. The bids held the close, and that effort did not reach a lower price."
-      };
+  var BOOK_HOLD_STRONG = 0.67;
+  var BOOK_HOLD_NORM = 0.4;
+  var BOOK_LABEL = {
+    SUPPORT: {
+      STRONG: { text: "STRONG SUP", short: "S SUP", color: "#2563eb" },
+      NORM: { text: "NORM SUP", short: "N SUP", color: "#38bdf8" },
+      WEAK: { text: "WEAK SUP", short: "W SUP", color: "#7dd3fc" }
+    },
+    RESISTANCE: {
+      STRONG: { text: "STRONG RES", short: "S RES", color: "#d97706" },
+      NORM: { text: "NORM RES", short: "N RES", color: "#fbbf24" },
+      WEAK: { text: "WEAK RES", short: "W RES", color: "#fdba74" }
     }
+  };
+  function closePosOf(row) {
+    if (!known(row.high) || !known(row.low) || !known(row.close)) return 0.5;
+    const range = row.high - row.low;
+    if (!(range > 0)) return 0.5;
+    return Math.min(1, Math.max(0, (row.close - row.low) / range));
+  }
+  function bookGrade(hold, strength) {
+    let grade = hold >= BOOK_HOLD_STRONG ? "STRONG" : hold >= BOOK_HOLD_NORM ? "NORM" : "WEAK";
+    if (strength === "WEAK") return "WEAK";
+    if (strength === "NORMAL" && grade === "STRONG") return "NORM";
+    return grade;
+  }
+  function bookLabel(kind, grade, hold) {
+    const face = BOOK_LABEL[kind][grade];
+    const support = kind === "SUPPORT";
+    const gradeWord = grade === "STRONG" ? "Strong" : grade === "NORM" ? "Normal" : "Weak";
     return {
-      kind: "RESISTANCE",
-      text: "STRONG RESIST",
-      short: "S RES",
-      color: "#fbbf24",
-      tip: "Strong resistance\nStrong buy effort. The asks held the close, and that effort did not reach a higher price."
+      kind,
+      grade,
+      text: face.text,
+      short: face.short,
+      color: face.color,
+      tip: support ? `${gradeWord} support
+Sell effort. The close finished ${Math.round(hold * 100)}% up the candle, so that is how much the bids held.` : `${gradeWord} resistance
+Buy effort. The close finished ${Math.round((1 - hold) * 100)}% down the candle, so that is how much the asks held.`
     };
   }
-  function strongBook(cur, prev) {
-    if (!cur.highDelta) return null;
-    if (cur.deltaSide === "SELL" && cur.downside === "BIDS_HOLD" && effortMissedResponse(cur, prev, "SELL")) return "SUPPORT";
-    if (cur.deltaSide === "BUY" && cur.upside === "ASKS_HOLD" && effortMissedResponse(cur, prev, "BUY")) return "RESISTANCE";
-    return null;
+  function bookRead(cur) {
+    if (cur.deltaSide !== "SELL" && cur.deltaSide !== "BUY") return null;
+    const closePos = closePosOf(cur);
+    if (cur.deltaSide === "SELL") return bookLabel("SUPPORT", bookGrade(closePos, cur.strength), closePos);
+    return bookLabel("RESISTANCE", bookGrade(1 - closePos, cur.strength), closePos);
   }
   function bookMarks(bars, liveTime, progress) {
     const marks = /* @__PURE__ */ new Map();
-    if (!bars || bars.length < 2) return marks;
-    const lastIsLive = liveTime != null && bars[bars.length - 1]?.time === liveTime;
-    const last = lastIsLive ? bars.length - 1 : bars.length;
-    const reads = [];
-    for (let i = 0; i < last; i++) reads.push(barEntryRead(bars, i, progress));
-    for (let index = 1; index < last; index++) {
-      const kind = strongBook(reads[index], reads[index - 1]);
-      if (kind) marks.set(bars[index].time, bookLabel(kind));
+    if (!bars?.length) return marks;
+    void liveTime;
+    for (let index = 0; index < bars.length; index++) {
+      const mark = bookRead(barEntryRead(bars, index, progress));
+      if (mark) marks.set(bars[index].time, mark);
     }
     return marks;
   }

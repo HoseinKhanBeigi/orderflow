@@ -2580,7 +2580,7 @@ function trapMarks(bars, liveTime) {
   return impl(bars, liveTime, rows);
 }
 
-/** Strong support: strong sell effort the bids held. Strong resistance: strong buy effort the asks held. */
+/** Weak, normal, or strong support on sell effort. Weak, normal, or strong resistance on buy effort. */
 function bookMarks(bars, liveTime) {
   const impl = window.OrderFlowClient?.bookMarks;
   if (!impl || !bars?.length) return new Map();

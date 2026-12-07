@@ -1096,44 +1096,77 @@ export function trapMarks(
   return marks;
 }
 
-/** Chart label for strong effort that the resting book held. */
+/** How far the close sits toward the book. 0.67 is a clear hold, 0.40 is a partial hold. */
+const BOOK_HOLD_STRONG = 0.67;
+const BOOK_HOLD_NORM = 0.4;
+
+export type BookGrade = 'STRONG' | 'NORM' | 'WEAK';
+
+/** Chart label for the book facing this candle's effort. One grade on every sided candle. */
 export interface BookMark {
   kind: 'SUPPORT' | 'RESISTANCE';
+  grade: BookGrade;
   text: string;
   short: string;
   color: string;
   tip: string;
 }
 
-function bookLabel(kind: BookMark['kind']): BookMark {
-  if (kind === 'SUPPORT') {
-    return {
-      kind,
-      text: 'STRONG SUPPORT',
-      short: 'S SUP',
-      color: '#60a5fa',
-      tip: 'Strong support\nStrong sell effort. The bids held the close, and that effort did not reach a lower price.',
-    };
-  }
+const BOOK_LABEL: Record<BookMark['kind'], Record<BookGrade, { text: string; short: string; color: string }>> = {
+  SUPPORT: {
+    STRONG: { text: 'STRONG SUP', short: 'S SUP', color: '#2563eb' },
+    NORM: { text: 'NORM SUP', short: 'N SUP', color: '#38bdf8' },
+    WEAK: { text: 'WEAK SUP', short: 'W SUP', color: '#7dd3fc' },
+  },
+  RESISTANCE: {
+    STRONG: { text: 'STRONG RES', short: 'S RES', color: '#d97706' },
+    NORM: { text: 'NORM RES', short: 'N RES', color: '#fbbf24' },
+    WEAK: { text: 'WEAK RES', short: 'W RES', color: '#fdba74' },
+  },
+};
+
+function closePosOf(row: EntryRead): number {
+  if (!known(row.high) || !known(row.low) || !known(row.close)) return 0.5;
+  const range = row.high - row.low;
+  if (!(range > 0)) return 0.5;
+  return Math.min(1, Math.max(0, (row.close - row.low) / range));
+}
+
+/** Close location first. Weak effort cannot print a strong hold, and normal effort cannot either. */
+function bookGrade(hold: number, strength: string): BookGrade {
+  let grade: BookGrade = hold >= BOOK_HOLD_STRONG ? 'STRONG' : hold >= BOOK_HOLD_NORM ? 'NORM' : 'WEAK';
+  if (strength === 'WEAK') return 'WEAK';
+  if (strength === 'NORMAL' && grade === 'STRONG') return 'NORM';
+  return grade;
+}
+
+function bookLabel(kind: BookMark['kind'], grade: BookGrade, hold: number): BookMark {
+  const face = BOOK_LABEL[kind][grade];
+  const support = kind === 'SUPPORT';
+  const gradeWord = grade === 'STRONG' ? 'Strong' : grade === 'NORM' ? 'Normal' : 'Weak';
   return {
-    kind: 'RESISTANCE',
-    text: 'STRONG RESIST',
-    short: 'S RES',
-    color: '#fbbf24',
-    tip: 'Strong resistance\nStrong buy effort. The asks held the close, and that effort did not reach a higher price.',
+    kind,
+    grade,
+    text: face.text,
+    short: face.short,
+    color: face.color,
+    tip: support
+      ? `${gradeWord} support\nSell effort. The close finished ${Math.round(hold * 100)}% up the candle, so that is how much the bids held.`
+      : `${gradeWord} resistance\nBuy effort. The close finished ${Math.round((1 - hold) * 100)}% down the candle, so that is how much the asks held.`,
   };
 }
 
 /**
- * Strong support: strong sell effort, the bids held the close, and price did not go lower.
- * Strong resistance: strong buy effort, the asks held the close, and price did not go higher.
- * Weak or normal delta is not strong. A real price response is not a hold. The forming candle is skipped.
+ * Every candle with a delta side gets one book grade.
+ * Sell effort faces the bids: a high close is strong support, a low close is weak support.
+ * Buy effort faces the asks: a low close is strong resistance, a high close is weak resistance.
+ * The forming candle is included, so the open candle shows the same reading.
  */
-function strongBook(cur: EntryRead, prev: EntryRead | null): BookMark['kind'] | null {
-  if (!cur.highDelta) return null;
-  if (cur.deltaSide === 'SELL' && cur.downside === 'BIDS_HOLD' && effortMissedResponse(cur, prev, 'SELL')) return 'SUPPORT';
-  if (cur.deltaSide === 'BUY' && cur.upside === 'ASKS_HOLD' && effortMissedResponse(cur, prev, 'BUY')) return 'RESISTANCE';
-  return null;
+function bookRead(cur: EntryRead): BookMark | null {
+  if (cur.deltaSide !== 'SELL' && cur.deltaSide !== 'BUY') return null;
+  const closePos = closePosOf(cur);
+  if (cur.deltaSide === 'SELL') return bookLabel('SUPPORT', bookGrade(closePos, cur.strength), closePos);
+  return bookLabel('RESISTANCE', bookGrade(1 - closePos, cur.strength), closePos);
 }
 
 export function bookMarks(
@@ -1142,14 +1175,11 @@ export function bookMarks(
   progress: EntryProgressRow[],
 ): Map<number, BookMark> {
   const marks = new Map<number, BookMark>();
-  if (!bars || bars.length < 2) return marks;
-  const lastIsLive = liveTime != null && bars[bars.length - 1]?.time === liveTime;
-  const last = lastIsLive ? bars.length - 1 : bars.length;
-  const reads: EntryRead[] = [];
-  for (let i = 0; i < last; i++) reads.push(barEntryRead(bars, i, progress));
-  for (let index = 1; index < last; index++) {
-    const kind = strongBook(reads[index]!, reads[index - 1]!);
-    if (kind) marks.set(bars[index]!.time, bookLabel(kind));
+  if (!bars?.length) return marks;
+  void liveTime;
+  for (let index = 0; index < bars.length; index++) {
+    const mark = bookRead(barEntryRead(bars, index, progress));
+    if (mark) marks.set(bars[index]!.time, mark);
   }
   return marks;
 }
