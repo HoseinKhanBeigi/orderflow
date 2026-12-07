@@ -3986,7 +3986,9 @@ function drawCandleTopLabels(ctx, ann, cx, maxW, frEvents = [], frExtras = {}) {
 
 const BATTLE_CHIP_Y = 82;
 const BATTLE_ROW_H = 15;
-const DELTA_LABEL_FIRST_OFFSET = 104;
+/** STRONG SUPPORT / STRONG RESIST, one line under the battle chip. */
+const BOOK_LABEL_Y = 104;
+const DELTA_LABEL_FIRST_OFFSET = 124;
 
 /**
  * Resting liquidity that had to come back during the candle.
@@ -5739,6 +5741,11 @@ function drawFootprint(symbol = selectedSymbol) {
 
       const verdictHit = drawBarBattleVerdict(footCtx, barBattleVerdict(bar), cx, footY + BATTLE_CHIP_Y, barWidth - 6);
       if (verdictHit) view.footHits.push(verdictHit);
+      const book = bookByTime.get(bar.time);
+      if (book) {
+        const bookHit = drawCouldntLabel(footCtx, book, cx, footY + BOOK_LABEL_Y, barWidth - 4);
+        if (bookHit) view.footHits.push(bookHit);
+      }
       const deltaHit = drawDeltaProgressLabels(footCtx, deltaByTime.get(bar.time), cx, footY, barWidth - 2);
       if (deltaHit?.tip) view.footHits.push(deltaHit);
     }
@@ -5768,17 +5775,6 @@ function drawFootprint(symbol = selectedSymbol) {
       const y = Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.low) + 16));
       const levelHit = drawCouldntLabel(ctx, levelStory, cx, y, barWidth - 4);
       if (levelHit) view.microHits.push(levelHit);
-    }
-    const book = bookByTime.get(bar.time);
-    if (book) {
-      const support = book.kind === 'SUPPORT';
-      const lowTaken = levelStory || (levelMark && (levelMark.kind === 'FLOOR' || levelMark.kind === 'FAIL_DOWN'));
-      const highTaken = (couldnt ? 18 : 0) + (entry ? 18 : 0) + (levelMark && (levelMark.kind === 'CEILING' || levelMark.kind === 'FAIL_UP') ? 18 : 0);
-      const y = support
-        ? Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.low) + (lowTaken ? 34 : 16)))
-        : Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (16 + highTaken)));
-      const bookHit = drawCouldntLabel(ctx, book, cx, y, barWidth - 4);
-      if (bookHit) view.microHits.push(bookHit);
     }
   }
 
