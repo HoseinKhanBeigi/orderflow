@@ -2561,8 +2561,9 @@ function battleVerdictLabel(v, dense) {
 
 /**
  * SELLERS CAN'T / BUYERS CAN'T from the same 6-candle trend the entry states use.
- * Downtrend: sellers and asks had the effort, and this close did not go down.
- * Uptrend: buyers and bids had the effort, and this close did not go up.
+ * The mark is that side's effort failing to reach a price response:
+ * sell effort that does not print a lower close, buy effort that does not print a higher close.
+ * A real response (progress at least half an ATR with the effort) is not a can't.
  */
 function couldntMarks(bars, liveTime) {
   const impl = window.OrderFlowClient?.couldntMarks;

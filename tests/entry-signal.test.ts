@@ -253,7 +253,7 @@ describe("sellers can't and buyers can't", () => {
     expect(marks.size).toBe(0);
   });
 
-  it("labels buyers can't when an uptrend close comes back down", () => {
+  it("labels buyers can't when buy effort does not reach a higher response", () => {
     const upBar = (time: number, close: number, lowClose: boolean): EntryBar => ({
       time,
       open: close - 0.01,
@@ -265,8 +265,39 @@ describe("sellers can't and buyers can't", () => {
     });
     const closes = [3.5, 3.51, 3.52, 3.53, 3.54, 3.55, 3.545];
     const bars = closes.map((close, i) => upBar(i, close, i === 6));
-    const marks = couldntMarks(bars, null, bars.map(() => ({ deltaSide: 'BUY', deltaStrengthState: 'NORMAL', directionalProgressATR: 0.6 })));
+    const marks = couldntMarks(bars, null, bars.map((_, i) => ({
+      deltaSide: 'BUY' as const,
+      deltaStrengthState: 'NORMAL' as const,
+      directionalProgressATR: i === 6 ? 0.2 : 0.6,
+    })));
     expect(marks.get(6)?.text).toBe("BUYERS CAN'T");
+  });
+
+  it("does not label buyers can't when that effort already reached a real response", () => {
+    const upBar = (time: number, close: number, lowClose: boolean): EntryBar => ({
+      time,
+      open: close - 0.01,
+      high: lowClose ? close + 0.02 : close + 0.004,
+      low: lowClose ? close - 0.004 : close - 0.02,
+      close,
+      totalBuy: lowClose ? 30 : 70,
+      totalSell: lowClose ? 70 : 30,
+    });
+    const closes = [3.5, 3.51, 3.52, 3.53, 3.54, 3.55, 3.545];
+    const bars = closes.map((close, i) => upBar(i, close, i === 6));
+    const marks = couldntMarks(bars, null, bars.map(() => ({ deltaSide: 'BUY' as const, deltaStrengthState: 'NORMAL' as const, directionalProgressATR: 0.6 })));
+    expect(marks.has(6)).toBe(false);
+  });
+
+  it("does not label sellers can't when the effort on that candle is buying", () => {
+    const closes = [3.55, 3.54, 3.53, 3.52, 3.51, 3.5, 3.505];
+    const bars = closes.map((close, i) => downBar(i, close, i === 6));
+    const marks = couldntMarks(bars, null, bars.map((_, i) => ({
+      deltaSide: (i === 6 ? 'BUY' : 'SELL') as 'BUY' | 'SELL',
+      deltaStrengthState: 'WEAK' as const,
+      directionalProgressATR: 0.2,
+    })));
+    expect(marks.has(6)).toBe(false);
   });
 
   it('skips the live candle', () => {

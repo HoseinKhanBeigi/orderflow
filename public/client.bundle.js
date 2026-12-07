@@ -16932,6 +16932,11 @@ var process = globalThis.process || { env: {} };
     if (side2 === "SELL") return row.upside === "BUYERS_WIN";
     return row.downside === "SELLERS_WIN";
   }
+  function effortMissedResponse(cur, prev, side2) {
+    if (cur.deltaSide !== side2) return false;
+    if (cur.prog != null && cur.prog >= ENTRY_REAL_PROG) return false;
+    return closeCouldnt(cur, prev, side2);
+  }
   function decideEntry(cur, _prev, _priors, _prevSignal) {
     if (!cur) return null;
     if (cur.effortResponse !== "HIGH" || cur.responseEffort !== "LOW") return null;
@@ -16999,7 +17004,7 @@ var process = globalThis.process || { env: {} };
       text: sellers ? "SELLERS CAN'T" : "BUYERS CAN'T",
       short: sellers ? "SELL CAN'T" : "BUY CAN'T",
       color: sellers ? "#60a5fa" : "#fbbf24",
-      tip: sellers ? "Sellers can't\nDowntrend. Aggressive sellers and the asks had the effort, and this close did not go down." : "Buyers can't\nUptrend. Aggressive buyers and the bids had the effort, and this close did not go up."
+      tip: sellers ? "Sellers can't\nDowntrend. Sell effort did not reach a lower price response." : "Buyers can't\nUptrend. Buy effort did not reach a higher price response."
     };
   }
   function couldntMarks(bars, liveTime, progress) {
@@ -17015,8 +17020,8 @@ var process = globalThis.process || { env: {} };
       const prev = reads[index - 1];
       const recent = reads.slice(Math.max(0, index - ENTRY_PRIOR_BARS), index);
       const drift = priceDrift(recent);
-      const sellCant = trendContext(recent, "SELL") && closeCouldnt(cur, prev, "SELL");
-      const buyCant = trendContext(recent, "BUY") && closeCouldnt(cur, prev, "BUY");
+      const sellCant = trendContext(recent, "SELL") && effortMissedResponse(cur, prev, "SELL");
+      const buyCant = trendContext(recent, "BUY") && effortMissedResponse(cur, prev, "BUY");
       const side2 = drift === "SELL" && sellCant ? "SELL" : drift === "BUY" && buyCant ? "BUY" : sellCant && !buyCant ? "SELL" : buyCant && !sellCant ? "BUY" : null;
       if (side2 && side2 !== open) marks.set(bars[index].time, couldntMark(side2));
       open = side2;

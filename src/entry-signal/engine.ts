@@ -667,6 +667,17 @@ function closeCouldnt(row: EntryRead, prev: EntryRead | null, side: EffortSide):
 }
 
 /**
+ * This candle's effort is that side, and it did not reach a price response.
+ * A real response is progress of at least ENTRY_REAL_PROG in the effort's direction.
+ * The close is the response price: a lower close is sellers reaching it, a higher close is buyers reaching it.
+ */
+function effortMissedResponse(cur: EntryRead, prev: EntryRead | null, side: EffortSide): boolean {
+  if (cur.deltaSide !== side) return false;
+  if (cur.prog != null && cur.prog >= ENTRY_REAL_PROG) return false;
+  return closeCouldnt(cur, prev, side);
+}
+
+/**
  * The 6 candles are that trend, and the latest effort candle already lost its close.
  * Null means the window has no trend read, so states 1–7 keep their older rule.
  */
@@ -996,13 +1007,15 @@ function couldntMark(side: EffortSide): CouldntMark {
     short: sellers ? "SELL CAN'T" : "BUY CAN'T",
     color: sellers ? '#60a5fa' : '#fbbf24',
     tip: sellers
-      ? "Sellers can't\nDowntrend. Aggressive sellers and the asks had the effort, and this close did not go down."
-      : "Buyers can't\nUptrend. Aggressive buyers and the bids had the effort, and this close did not go up.",
+      ? "Sellers can't\nDowntrend. Sell effort did not reach a lower price response."
+      : "Buyers can't\nUptrend. Buy effort did not reach a higher price response.",
   };
 }
 
 /**
- * SELLERS CAN'T / BUYERS CAN'T on the first closed candle where that trend loses its close.
+ * SELLERS CAN'T / BUYERS CAN'T on the first closed candle whose effort misses the response price.
+ * The side's delta is the effort. Progress under ENTRY_REAL_PROG, and a close that does not
+ * extend, means that effort did not reach a price response.
  * The 6 candles before it are the same window the entry states use.
  * The forming candle is never labeled. The next candle of the same failure stays quiet.
  */
@@ -1023,8 +1036,8 @@ export function couldntMarks(
     const prev = reads[index - 1]!;
     const recent = reads.slice(Math.max(0, index - ENTRY_PRIOR_BARS), index);
     const drift = priceDrift(recent);
-    const sellCant = trendContext(recent, 'SELL') && closeCouldnt(cur, prev, 'SELL');
-    const buyCant = trendContext(recent, 'BUY') && closeCouldnt(cur, prev, 'BUY');
+    const sellCant = trendContext(recent, 'SELL') && effortMissedResponse(cur, prev, 'SELL');
+    const buyCant = trendContext(recent, 'BUY') && effortMissedResponse(cur, prev, 'BUY');
     const side: EffortSide | null = drift === 'SELL' && sellCant
       ? 'SELL'
       : drift === 'BUY' && buyCant
