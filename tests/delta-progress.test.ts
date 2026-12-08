@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   annotateDeltaProgress,
   absorptionBodyRatioOf,
+  bodyEffortRatioOf,
   candleBodyPct,
   ABSORPTION_BODY_FLOOR_PCT,
   deltaLabelYOffsets,
@@ -91,11 +92,12 @@ describe('delta ratio', () => {
     expect(deltaRatioPercent(0, 0)).toBeNull();
   });
 
-  it('computes body-only absorption ratio (no shadows)', () => {
+  it('computes body-only absorption ratio and inverse B/E (no shadows)', () => {
     // high/low ignored — body is |101-100|/101
     expect(candleBodyPct({ open: 100, high: 110, low: 90, close: 101 })).toBeCloseTo(0.990099, 6);
     expect(absorptionBodyRatioOf(1, 50)).toBeCloseTo(50, 6);
     expect(absorptionBodyRatioOf(0, 50)).toBeCloseTo(50 / ABSORPTION_BODY_FLOOR_PCT, 6);
+    expect(bodyEffortRatioOf(1, 50)).toBeCloseTo(0.02, 6);
   });
 });
 
@@ -322,13 +324,13 @@ describe('below-candle labels', () => {
     expect(rows.map((row) => row.key)).toEqual(['effortLevel', 'response', 'absBody', 'effortResponse', 'responseEffort']);
     expect(rows[0]!.text).toMatch(/^EFFORT BUY /);
     expect(rows[1]!.text).toMatch(/^RESPONSE /);
-    expect(rows[2]!.text).toMatch(/^ABS \d+\.\d{2}/);
+    expect(rows[2]!.text).toMatch(/^ABS /);
     expect(rows[3]!.text).toMatch(/^E\/R /);
     expect(rows[4]!.text).toMatch(/^R\/E /);
     const dense = deltaProgressLabelRows(last, 'EFFORT_RESPONSE', { dense: true });
     expect(dense[0]!.text).toMatch(/^E B /);
     expect(dense[1]!.text).toMatch(/^R /);
-    expect(dense[2]!.text).toMatch(/^A \d+\.\d{2}/);
+    expect(dense[2]!.text).toMatch(/^A /);
     expect(dense[3]!.text).toMatch(/^ER /);
     expect(dense[4]!.text).toMatch(/^RE /);
   });

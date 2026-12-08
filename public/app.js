@@ -4795,6 +4795,15 @@ function absorptionBodyRatioJs(bodyPct, deltaRatioPct, bodyFloorPct = ABSORPTION
   return Number.isFinite(ratio) ? ratio : null;
 }
 
+function bodyEffortRatioJs(bodyPct, deltaRatioPct, deltaRatioFloorPct = 1) {
+  if (bodyPct == null || !Number.isFinite(bodyPct)) return null;
+  if (deltaRatioPct == null || !Number.isFinite(deltaRatioPct)) return null;
+  const floor = deltaRatioFloorPct > 0 && Number.isFinite(deltaRatioFloorPct) ? deltaRatioFloorPct : 1;
+  const denom = Math.max(Math.abs(deltaRatioPct), floor);
+  const ratio = bodyPct / denom;
+  return Number.isFinite(ratio) ? ratio : null;
+}
+
 function medianOfJs(values) {
   if (!values.length) return null;
   const sorted = values.slice().sort((a, b) => a - b);
@@ -4881,6 +4890,10 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
       responseGotPct: null,
       candleBodyPct: null,
       absorptionBodyRatio: null,
+      bodyEffortRatio: null,
+      absorptionBodyPercentile: null,
+      absorptionEffortResponseState: 'UNAVAILABLE',
+      absorptionResponseEffortState: 'UNAVAILABLE',
       dataQuality: quality === 'STALE' ? 'STALE' : 'UNAVAILABLE',
       incomplete,
     };
@@ -4950,6 +4963,7 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
     );
     const bodyPct = candleBodyPctJs(bar.open, bar.close);
     const absorptionBodyRatio = absorptionBodyRatioJs(bodyPct, ratio);
+    const bodyEffortRatio = bodyEffortRatioJs(bodyPct, ratio);
     return {
       time: bar.time,
       delta,
@@ -4971,12 +4985,17 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
       responseGotPct: null,
       candleBodyPct: bodyPct,
       absorptionBodyRatio,
+      bodyEffortRatio,
+      absorptionBodyPercentile: null,
+      absorptionEffortResponseState: absorptionBodyRatio == null ? 'UNAVAILABLE' : 'INSUFFICIENT',
+      absorptionResponseEffortState: bodyEffortRatio == null ? 'UNAVAILABLE' : 'INSUFFICIENT',
       dataQuality: deltaStrengthState === 'INSUFFICIENT_DATA' || priceProgressState === 'INSUFFICIENT_DATA' ? 'INSUFFICIENT_DATA' : quality,
       incomplete,
     };
   });
 
   const ratioHistory = drafts.map((d) => d.effortResponseRatio);
+  const absHistory = drafts.map((d) => d.absorptionBodyRatio);
   const minExpectedPeers = Math.max(5, Math.min(8, Math.floor(cfg.minHistory / 4)));
   return drafts.map((draft, index) => {
     const from = Math.max(0, index - cfg.deltaLookback);
@@ -4993,8 +5012,40 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
       draft.priceProgressState,
       expectedProgressATR,
     );
+    const against = draft.priceProgressState === 'AGAINST_AGGRESSION';
+
+    let absorptionBodyPercentile = null;
+    let absorptionEffortResponseState = draft.absorptionBodyRatio == null ? 'UNAVAILABLE' : 'INSUFFICIENT';
+    let absorptionResponseEffortState = draft.bodyEffortRatio == null ? 'UNAVAILABLE' : 'INSUFFICIENT';
+    if (draft.absorptionBodyRatio != null) {
+      const absPrior = [];
+      for (let j = from; j < index; j++) if (absHistory[j] != null) absPrior.push(absHistory[j]);
+      if (absPrior.length >= cfg.minHistory) {
+        let le = 0;
+        for (const sample of absPrior) if (sample <= draft.absorptionBodyRatio) le += 1;
+        absorptionBodyPercentile = (le / absPrior.length) * 100;
+      }
+      if (against) absorptionEffortResponseState = 'AGAINST';
+      else if (absorptionBodyPercentile != null) {
+        absorptionEffortResponseState = absorptionBodyPercentile >= cfg.effortResponseHighPercentile
+          ? 'HIGH'
+          : absorptionBodyPercentile < cfg.effortResponseLowPercentile
+            ? 'LOW'
+            : 'NORMAL';
+      }
+      absorptionResponseEffortState = responseEffortStateFromJs(absorptionEffortResponseState);
+    }
+
+    const bodyFields = {
+      expectedProgressATR,
+      responseGotPct,
+      absorptionBodyPercentile,
+      absorptionEffortResponseState,
+      absorptionResponseEffortState,
+    };
+
     if (draft.effortResponseRatio == null) {
-      return { ...draft, expectedProgressATR, responseGotPct };
+      return { ...draft, ...bodyFields };
     }
     const prior = [];
     for (let j = from; j < index; j++) if (ratioHistory[j] != null) prior.push(ratioHistory[j]);
@@ -5004,7 +5055,6 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
       for (const sample of prior) if (sample <= draft.effortResponseRatio) le += 1;
       erPercentile = (le / prior.length) * 100;
     }
-    const against = draft.priceProgressState === 'AGAINST_AGGRESSION';
     let effortResponseState = 'INSUFFICIENT';
     if (against) effortResponseState = 'AGAINST';
     else if (erPercentile != null) {
@@ -5020,8 +5070,7 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
       effortResponseState,
       responseEffortPercentile: erPercentile == null ? null : 100 - erPercentile,
       responseEffortState: responseEffortStateFromJs(effortResponseState),
-      expectedProgressATR,
-      responseGotPct,
+      ...bodyFields,
     };
   });
 }
@@ -5072,16 +5121,23 @@ function deltaProgressRows(result, mode, dense) {
     `Effort÷Response: ${result.effortResponseState ?? 'UNAVAILABLE'}${result.effortResponsePercentile == null ? '' : ` · ${result.effortResponsePercentile.toFixed(0)}th pct`}${result.effortResponseRatio == null ? '' : ` · raw ${result.effortResponseRatio.toFixed(1)}`}`,
     `Response÷Effort: ${result.responseEffortState ?? 'UNAVAILABLE'}${result.responseEffortPercentile == null ? '' : ` · ${result.responseEffortPercentile.toFixed(0)}th pct`}${result.responseEffortRatio == null ? '' : ` · raw ${result.responseEffortRatio.toExponential(2)}`}`,
     `Body: ${result.candleBodyPct == null ? 'unavailable' : `${result.candleBodyPct.toFixed(2)}% of price (no shadows)`}`,
-    `Absorption÷Body: ${result.absorptionBodyRatio == null ? 'unavailable' : result.absorptionBodyRatio.toFixed(2)}`,
+    `ABS (E÷body): ${result.absorptionBodyRatio == null ? 'unavailable' : result.absorptionBodyRatio.toFixed(2)}${result.absorptionBodyPercentile == null ? '' : ` · ${result.absorptionBodyPercentile.toFixed(0)}th pct`}`,
+    `B/E (body÷E): ${result.bodyEffortRatio == null ? 'unavailable' : result.bodyEffortRatio.toFixed(2)}`,
+    `Body E/R: ${result.absorptionEffortResponseState ?? 'UNAVAILABLE'}`,
+    `Body R/E: ${result.absorptionResponseEffortState ?? 'UNAVAILABLE'}`,
     '',
     'E/R HIGH = inefficient · R/E HIGH = efficient · AGST = price vs delta',
-    `ABS = |delta ratio %| / max(body %, ${ABSORPTION_BODY_FLOOR_PCT}) · body only, no shadows`,
+    `ABS = |ΔR%| / max(body%, floor) · B/E = body% / max(|ΔR%|, 1) · body only, no shadows`,
     'No-progress is not a long or short, and not absorption by itself.',
   ].join('\n');
   const rows = [];
   const absBody = result.absorptionBodyRatio == null || !Number.isFinite(result.absorptionBodyRatio)
     ? null
-    : (dense ? `A ${result.absorptionBodyRatio.toFixed(2)}` : `ABS ${result.absorptionBodyRatio.toFixed(2)}`);
+    : (result.bodyEffortRatio == null || !Number.isFinite(result.bodyEffortRatio)
+      ? (dense ? `A ${result.absorptionBodyRatio.toFixed(2)}` : `ABS ${result.absorptionBodyRatio.toFixed(2)}`)
+      : (dense
+        ? `A ${result.absorptionBodyRatio.toFixed(2)}·${result.bodyEffortRatio.toFixed(2)}`
+        : `ABS ${result.absorptionBodyRatio.toFixed(2)} · B/E ${result.bodyEffortRatio.toFixed(2)}`));
   if (mode === 'EFFORT_RESPONSE') {
     if (strengthWord) {
       const side = result.deltaSide === 'BUY' ? (dense ? 'B ' : 'BUY ') : result.deltaSide === 'SELL' ? (dense ? 'S ' : 'SELL ') : '';
@@ -5098,23 +5154,29 @@ function deltaProgressRows(result, mode, dense) {
             : null;
     if (response) rows.push({ key: 'response', text: `${dense ? 'R' : 'RESPONSE'} ${response}`, priority: 90, tip });
     if (absBody) rows.push({ key: 'absBody', text: absBody, priority: 85, tip });
-    const er = result.effortResponseState === 'LOW'
+    const erState = result.absorptionBodyRatio != null
+      ? result.absorptionEffortResponseState
+      : result.effortResponseState;
+    const reState = result.absorptionBodyRatio != null
+      ? result.absorptionResponseEffortState
+      : result.responseEffortState;
+    const er = erState === 'LOW'
       ? (dense ? 'ER L' : 'E/R LOW')
-      : result.effortResponseState === 'NORMAL'
+      : erState === 'NORMAL'
         ? (dense ? 'ER N' : 'E/R NORM')
-        : result.effortResponseState === 'HIGH'
+        : erState === 'HIGH'
           ? (dense ? 'ER H' : 'E/R HIGH')
-          : result.effortResponseState === 'AGAINST'
+          : erState === 'AGAINST'
             ? (dense ? 'ER AGST' : 'E/R AGST')
             : null;
     if (er) rows.push({ key: 'effortResponse', text: er, priority: 80, tip });
-    const re = result.responseEffortState === 'LOW'
+    const re = reState === 'LOW'
       ? (dense ? 'RE L' : 'R/E LOW')
-      : result.responseEffortState === 'NORMAL'
+      : reState === 'NORMAL'
         ? (dense ? 'RE N' : 'R/E NORM')
-        : result.responseEffortState === 'HIGH'
+        : reState === 'HIGH'
           ? (dense ? 'RE H' : 'R/E HIGH')
-          : result.responseEffortState === 'AGAINST'
+          : reState === 'AGAINST'
             ? (dense ? 'RE AGST' : 'R/E AGST')
             : null;
     if (re) rows.push({ key: 'responseEffort', text: re, priority: 70, tip });
