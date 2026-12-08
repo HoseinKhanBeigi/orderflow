@@ -5131,22 +5131,13 @@ function deltaProgressRows(result, mode, dense) {
     'No-progress is not a long or short, and not absorption by itself.',
   ].join('\n');
   const rows = [];
-  function bodyRatioStateWord(state, denseMode) {
-    if (state === 'LOW') return denseMode ? 'L' : 'LOW';
-    if (state === 'NORMAL') return denseMode ? 'N' : 'NORM';
-    if (state === 'HIGH') return denseMode ? 'H' : 'HIGH';
-    if (state === 'AGAINST') return 'AGST';
-    return null;
-  }
-  const absWord = bodyRatioStateWord(result.absorptionEffortResponseState, dense);
-  const beWord = bodyRatioStateWord(result.absorptionResponseEffortState, dense);
-  const absBody = absWord == null && beWord == null
+  const absBody = result.absorptionBodyRatio == null || !Number.isFinite(result.absorptionBodyRatio)
     ? null
-    : absWord != null && beWord != null
-      ? (dense ? `A ${absWord} · BE ${beWord}` : `ABS ${absWord} · B/E ${beWord}`)
-      : absWord != null
-        ? (dense ? `A ${absWord}` : `ABS ${absWord}`)
-        : (dense ? `BE ${beWord}` : `B/E ${beWord}`);
+    : (result.bodyEffortRatio == null || !Number.isFinite(result.bodyEffortRatio)
+      ? (dense ? `A ${result.absorptionBodyRatio.toFixed(2)}` : `ABS ${result.absorptionBodyRatio.toFixed(2)}`)
+      : (dense
+        ? `A ${result.absorptionBodyRatio.toFixed(2)}·${result.bodyEffortRatio.toFixed(2)}`
+        : `ABS ${result.absorptionBodyRatio.toFixed(2)} · B/E ${result.bodyEffortRatio.toFixed(2)}`));
   if (mode === 'EFFORT_RESPONSE') {
     if (strengthWord) {
       const side = result.deltaSide === 'BUY' ? (dense ? 'B ' : 'BUY ') : result.deltaSide === 'SELL' ? (dense ? 'S ' : 'SELL ') : '';
