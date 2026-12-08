@@ -4995,7 +4995,7 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
   });
 
   const ratioHistory = drafts.map((d) => d.effortResponseRatio);
-  const absHistory = drafts.map((d) => d.absorptionBodyRatio);
+  const absorptionHistory = drafts.map((d) => d.absorptionBodyRatio);
   const minExpectedPeers = Math.max(5, Math.min(8, Math.floor(cfg.minHistory / 4)));
   return drafts.map((draft, index) => {
     const from = Math.max(0, index - cfg.deltaLookback);
@@ -5019,7 +5019,7 @@ function annotateDeltaProgress(bars, { lastIsLive = false } = {}) {
     let absorptionResponseEffortState = draft.bodyEffortRatio == null ? 'UNAVAILABLE' : 'INSUFFICIENT';
     if (draft.absorptionBodyRatio != null) {
       const absPrior = [];
-      for (let j = from; j < index; j++) if (absHistory[j] != null) absPrior.push(absHistory[j]);
+      for (let j = from; j < index; j++) if (absorptionHistory[j] != null) absPrior.push(absorptionHistory[j]);
       if (absPrior.length >= cfg.minHistory) {
         let le = 0;
         for (const sample of absPrior) if (sample <= draft.absorptionBodyRatio) le += 1;
