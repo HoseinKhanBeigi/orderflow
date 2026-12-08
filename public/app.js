@@ -5120,24 +5120,11 @@ function deltaProgressRows(result, mode, dense) {
     `Effort / result: ${result.effortResultState}`,
     `Effort÷Response: ${result.effortResponseState ?? 'UNAVAILABLE'}${result.effortResponsePercentile == null ? '' : ` · ${result.effortResponsePercentile.toFixed(0)}th pct`}${result.effortResponseRatio == null ? '' : ` · raw ${result.effortResponseRatio.toFixed(1)}`}`,
     `Response÷Effort: ${result.responseEffortState ?? 'UNAVAILABLE'}${result.responseEffortPercentile == null ? '' : ` · ${result.responseEffortPercentile.toFixed(0)}th pct`}${result.responseEffortRatio == null ? '' : ` · raw ${result.responseEffortRatio.toExponential(2)}`}`,
-    `Body: ${result.candleBodyPct == null ? 'unavailable' : `${result.candleBodyPct.toFixed(2)}% of price (no shadows)`}`,
-    `ABS (E÷body): ${result.absorptionBodyRatio == null ? 'unavailable' : result.absorptionBodyRatio.toFixed(2)}${result.absorptionBodyPercentile == null ? '' : ` · ${result.absorptionBodyPercentile.toFixed(0)}th pct`}`,
-    `B/E (body÷E): ${result.bodyEffortRatio == null ? 'unavailable' : result.bodyEffortRatio.toFixed(2)}`,
-    `Body E/R: ${result.absorptionEffortResponseState ?? 'UNAVAILABLE'}`,
-    `Body R/E: ${result.absorptionResponseEffortState ?? 'UNAVAILABLE'}`,
     '',
     'E/R HIGH = inefficient · R/E HIGH = efficient · AGST = price vs delta',
-    `ABS = |ΔR%| / max(body%, floor) · B/E = body% / max(|ΔR%|, 1) · body only, no shadows`,
     'No-progress is not a long or short, and not absorption by itself.',
   ].join('\n');
   const rows = [];
-  const absBody = result.absorptionBodyRatio == null || !Number.isFinite(result.absorptionBodyRatio)
-    ? null
-    : (result.bodyEffortRatio == null || !Number.isFinite(result.bodyEffortRatio)
-      ? (dense ? `A ${result.absorptionBodyRatio.toFixed(2)}` : `ABS ${result.absorptionBodyRatio.toFixed(2)}`)
-      : (dense
-        ? `A ${result.absorptionBodyRatio.toFixed(2)}·${result.bodyEffortRatio.toFixed(2)}`
-        : `ABS ${result.absorptionBodyRatio.toFixed(2)} · B/E ${result.bodyEffortRatio.toFixed(2)}`));
   if (mode === 'EFFORT_RESPONSE') {
     if (strengthWord) {
       const side = result.deltaSide === 'BUY' ? (dense ? 'B ' : 'BUY ') : result.deltaSide === 'SELL' ? (dense ? 'S ' : 'SELL ') : '';
@@ -5153,30 +5140,23 @@ function deltaProgressRows(result, mode, dense) {
             ? (dense ? 'AGST' : 'AGAINST')
             : null;
     if (response) rows.push({ key: 'response', text: `${dense ? 'R' : 'RESPONSE'} ${response}`, priority: 90, tip });
-    if (absBody) rows.push({ key: 'absBody', text: absBody, priority: 85, tip });
-    const erState = result.absorptionBodyRatio != null
-      ? result.absorptionEffortResponseState
-      : result.effortResponseState;
-    const reState = result.absorptionBodyRatio != null
-      ? result.absorptionResponseEffortState
-      : result.responseEffortState;
-    const er = erState === 'LOW'
+    const er = result.effortResponseState === 'LOW'
       ? (dense ? 'ER L' : 'E/R LOW')
-      : erState === 'NORMAL'
+      : result.effortResponseState === 'NORMAL'
         ? (dense ? 'ER N' : 'E/R NORM')
-        : erState === 'HIGH'
+        : result.effortResponseState === 'HIGH'
           ? (dense ? 'ER H' : 'E/R HIGH')
-          : erState === 'AGAINST'
+          : result.effortResponseState === 'AGAINST'
             ? (dense ? 'ER AGST' : 'E/R AGST')
             : null;
     if (er) rows.push({ key: 'effortResponse', text: er, priority: 80, tip });
-    const re = reState === 'LOW'
+    const re = result.responseEffortState === 'LOW'
       ? (dense ? 'RE L' : 'R/E LOW')
-      : reState === 'NORMAL'
+      : result.responseEffortState === 'NORMAL'
         ? (dense ? 'RE N' : 'R/E NORM')
-        : reState === 'HIGH'
+        : result.responseEffortState === 'HIGH'
           ? (dense ? 'RE H' : 'R/E HIGH')
-          : reState === 'AGAINST'
+          : result.responseEffortState === 'AGAINST'
             ? (dense ? 'RE AGST' : 'R/E AGST')
             : null;
     if (re) rows.push({ key: 'responseEffort', text: re, priority: 70, tip });
@@ -5194,10 +5174,9 @@ function deltaProgressRows(result, mode, dense) {
     }
     if (ratio) rows.push({ key: 'ratio', text: ratio, priority: 90, tip });
     if (progress && !dense) rows.push({ key: 'progress', text: progress, priority: 50, tip });
-    if (absBody && !dense) rows.push({ key: 'absBody', text: absBody, priority: 55, tip });
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
   }
-  const order = { strength: 0, ratio: 1, progress: 2, absBody: 3, effort: 4 };
+  const order = { strength: 0, ratio: 1, progress: 2, effort: 3 };
   return rows.sort((a, b) => b.priority - a.priority).slice(0, dense ? 2 : 5).sort((a, b) => order[a.key] - order[b.key]);
 }
 
@@ -5214,7 +5193,7 @@ function drawDeltaProgressLabels(ctx, result, cx, footY, maxW) {
   rows.forEach((row) => {
     // ΔR (and strength) — larger / heavier; other rows stay compact
     const isDeltaMetric = row.key === 'ratio' || row.key === 'strength';
-    const isEffortResponse = row.key === 'effortLevel' || row.key === 'response' || row.key === 'absBody' || row.key === 'effortResponse' || row.key === 'responseEffort';
+    const isEffortResponse = row.key === 'effortLevel' || row.key === 'response' || row.key === 'effortResponse' || row.key === 'responseEffort';
     const fontPx = isDeltaMetric ? (dense ? 13 : 15) : isEffortResponse ? (dense ? 10 : 11) : (dense ? 8 : 9);
     const fontWt = isDeltaMetric ? 800 : isEffortResponse ? 700 : 600;
     const lineH = isDeltaMetric ? DELTA_LABEL_LINE_H + 5 : isEffortResponse ? DELTA_LABEL_LINE_H + 3 : DELTA_LABEL_LINE_H;
@@ -5223,9 +5202,7 @@ function drawDeltaProgressLabels(ctx, result, cx, footY, maxW) {
     yCursor += lineH;
     top = top == null ? y - 7 : top;
     bottom = y + 7;
-    const color = row.key === 'absBody'
-      ? '#93c5fd'
-      : row.key === 'effortResponse'
+    const color = row.key === 'effortResponse'
       ? (result.effortResponseState === 'LOW' ? '#86efac'
         : result.effortResponseState === 'HIGH' || result.effortResponseState === 'AGAINST' ? '#fca5a5'
           : result.effortResponseState === 'NORMAL' ? '#fbbf24'

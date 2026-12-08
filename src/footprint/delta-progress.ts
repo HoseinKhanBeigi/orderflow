@@ -166,7 +166,7 @@ export interface DeltaProgressResult {
 }
 
 export interface DeltaLabelRow {
-  key: 'strength' | 'ratio' | 'progress' | 'effort' | 'effortLevel' | 'response' | 'absBody' | 'effortResponse' | 'responseEffort';
+  key: 'strength' | 'ratio' | 'progress' | 'effort' | 'effortLevel' | 'response' | 'effortResponse' | 'responseEffort';
   text: string;
   /** Higher priority survives dense zoom. */
   priority: number;
@@ -815,19 +815,11 @@ export function deltaProgressLabelRows(
   if (mode === 'EFFORT_RESPONSE') {
     const effortLevel = effortLevelLabelText(result, dense);
     const response = responseLabelText(result.priceProgressState, dense);
-    const absBody = absorptionBodyLabelText(result, dense);
-    // Body-based E/R & R/E from ABS number (fallback to ATR-based if ABS unavailable).
-    const erState = result.absorptionBodyRatio != null
-      ? result.absorptionEffortResponseState
-      : result.effortResponseState;
-    const reState = result.absorptionBodyRatio != null
-      ? result.absorptionResponseEffortState
-      : result.responseEffortState;
-    const er = effortResponseLabelText(erState, dense);
-    const re = responseEffortLabelText(reState, dense);
+    // Use ATR-based E/R & R/E labels (ABS/B/E numeric under-candle label removed).
+    const er = effortResponseLabelText(result.effortResponseState, dense);
+    const re = responseEffortLabelText(result.responseEffortState, dense);
     if (effortLevel) rows.push({ key: 'effortLevel', text: effortLevel, priority: 100, tip });
     if (response) rows.push({ key: 'response', text: response, priority: 90, tip });
-    if (absBody) rows.push({ key: 'absBody', text: absBody, priority: 85, tip });
     if (er) rows.push({ key: 'effortResponse', text: er, priority: 80, tip });
     if (re) rows.push({ key: 'responseEffort', text: re, priority: 70, tip });
     return rows;
@@ -837,7 +829,6 @@ export function deltaProgressLabelRows(
   const ratio = result.deltaRatioPercent == null ? null : `ΔR ${fmtRatio(result.deltaRatioPercent)}`;
   const progress = result.directionalProgressATR == null ? null : `PROG ${fmtProg(result.directionalProgressATR)}`;
   const effort = effortLabelText(result.effortResultState, dense);
-  const absBody = absorptionBodyLabelText(result, dense);
 
   if (mode === 'COMPACT') {
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
@@ -851,7 +842,6 @@ export function deltaProgressLabelRows(
     }
     if (ratio) rows.push({ key: 'ratio', text: ratio, priority: 90, tip });
     if (progress && !dense) rows.push({ key: 'progress', text: progress, priority: 50, tip });
-    if (absBody && !dense) rows.push({ key: 'absBody', text: absBody, priority: 55, tip });
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
   }
 
@@ -861,12 +851,11 @@ export function deltaProgressLabelRows(
       strength: 0,
       ratio: 1,
       progress: 2,
-      absBody: 3,
-      effort: 4,
-      effortLevel: 5,
-      response: 6,
-      effortResponse: 7,
-      responseEffort: 8,
+      effort: 3,
+      effortLevel: 4,
+      response: 5,
+      effortResponse: 6,
+      responseEffort: 7,
     };
     return order[a.key] - order[b.key];
   });
