@@ -5209,7 +5209,9 @@ function drawDeltaProgressLabels(ctx, result, cx, footY, maxW) {
     yCursor += lineH;
     top = top == null ? y - 7 : top;
     bottom = y + 7;
-    const color = row.key === 'effortResponse'
+    const color = row.key === 'sizeEffort'
+      ? '#93c5fd'
+      : row.key === 'effortResponse'
       ? (result.effortResponseState === 'LOW' ? '#86efac'
         : result.effortResponseState === 'HIGH' || result.effortResponseState === 'AGAINST' ? '#fca5a5'
           : result.effortResponseState === 'NORMAL' ? '#fbbf24'
