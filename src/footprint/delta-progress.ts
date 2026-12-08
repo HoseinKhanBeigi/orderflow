@@ -749,16 +749,26 @@ export function responseGotLabelText(result: DeltaProgressResult, dense = false)
   return dense ? `R ${result.responseGotPct}%` : `resp ${result.responseGotPct}%`;
 }
 
-/** Absorption vs body (body only, no shadows). High = absorption-like. */
-export function absorptionBodyLabelText(result: DeltaProgressResult, dense = false): string | null {
-  if (result.absorptionBodyRatio == null || !Number.isFinite(result.absorptionBodyRatio)) return null;
-  const abs = result.absorptionBodyRatio.toFixed(2);
-  if (result.bodyEffortRatio == null || !Number.isFinite(result.bodyEffortRatio)) {
-    return dense ? `A ${abs}` : `ABS ${abs}`;
+function bodyRatioStateWord(state: EffortResponseState, dense = false): string | null {
+  switch (state) {
+    case 'LOW': return dense ? 'L' : 'LOW';
+    case 'NORMAL': return dense ? 'N' : 'NORM';
+    case 'HIGH': return dense ? 'H' : 'HIGH';
+    case 'AGAINST': return dense ? 'AGST' : 'AGST';
+    default: return null;
   }
-  const be = result.bodyEffortRatio.toFixed(2);
-  // ABS = effort÷body, B/E = body÷effort (response÷effort on body).
-  return dense ? `A ${abs}·${be}` : `ABS ${abs} · B/E ${be}`;
+}
+
+/** ABS / B/E as labels (not raw numbers). High ABS = absorption-like. */
+export function absorptionBodyLabelText(result: DeltaProgressResult, dense = false): string | null {
+  const absWord = bodyRatioStateWord(result.absorptionEffortResponseState, dense);
+  const beWord = bodyRatioStateWord(result.absorptionResponseEffortState, dense);
+  if (absWord == null && beWord == null) return null;
+  if (absWord != null && beWord != null) {
+    return dense ? `A ${absWord} · BE ${beWord}` : `ABS ${absWord} · B/E ${beWord}`;
+  }
+  if (absWord != null) return dense ? `A ${absWord}` : `ABS ${absWord}`;
+  return dense ? `BE ${beWord}` : `B/E ${beWord}`;
 }
 
 export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaProgressConfig = DEFAULT_DELTA_PROGRESS_CONFIG): string {

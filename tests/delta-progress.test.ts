@@ -324,13 +324,13 @@ describe('below-candle labels', () => {
     expect(rows.map((row) => row.key)).toEqual(['effortLevel', 'response', 'absBody', 'effortResponse', 'responseEffort']);
     expect(rows[0]!.text).toMatch(/^EFFORT BUY /);
     expect(rows[1]!.text).toMatch(/^RESPONSE /);
-    expect(rows[2]!.text).toMatch(/^ABS /);
+    expect(rows[2]!.text).toMatch(/^ABS (LOW|NORM|HIGH|AGST) · B\/E (LOW|NORM|HIGH|AGST)$/);
     expect(rows[3]!.text).toMatch(/^E\/R /);
     expect(rows[4]!.text).toMatch(/^R\/E /);
     const dense = deltaProgressLabelRows(last, 'EFFORT_RESPONSE', { dense: true });
     expect(dense[0]!.text).toMatch(/^E B /);
     expect(dense[1]!.text).toMatch(/^R /);
-    expect(dense[2]!.text).toMatch(/^A /);
+    expect(dense[2]!.text).toMatch(/^A (L|N|H|AGST) · BE (L|N|H|AGST)$/);
     expect(dense[3]!.text).toMatch(/^ER /);
     expect(dense[4]!.text).toMatch(/^RE /);
   });
@@ -418,7 +418,7 @@ describe('effort-to-response ratio', () => {
     expect(last.responseGotPct).toBe(0);
     expect(deltaProgressLabelRows(last, 'EFFORT_RESPONSE').some((row) => row.text === 'E/R AGST')).toBe(true);
     expect(deltaProgressLabelRows(last, 'EFFORT_RESPONSE').some((row) => row.text === 'R/E AGST')).toBe(true);
-    expect(deltaProgressLabelRows(last, 'EFFORT_RESPONSE').some((row) => row.text.startsWith('ABS '))).toBe(true);
+    expect(deltaProgressLabelRows(last, 'EFFORT_RESPONSE').some((row) => /^ABS (LOW|NORM|HIGH|AGST)/.test(row.text))).toBe(true);
   });
 
   it('scores response got % against expected progress for this effort', () => {
