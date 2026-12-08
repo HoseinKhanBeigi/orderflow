@@ -105,35 +105,32 @@ describe('barBattleVerdict', () => {
 
 describe('decideEntry E/R HIGH + R/E LOW', () => {
   const er = { effortResponse: 'HIGH', responseEffort: 'LOW' } as const;
+  const weakSup = read({ deltaSide: 'SELL', strength: 'STRONG', high: 110, low: 100, close: 102 });
+  const normRes = read({ ...er, deltaSide: 'BUY', strength: 'STRONG', high: 110, low: 100, close: 105 });
+  const weakRes = read({ deltaSide: 'BUY', strength: 'STRONG', high: 110, low: 100, close: 108 });
+  const normSup = read({ ...er, deltaSide: 'SELL', strength: 'STRONG', high: 110, low: 100, close: 105 });
 
-  it('sets the sell when normal resistance meets E/R HIGH and R/E LOW', () => {
-    const cur = read({ ...er, deltaSide: 'BUY', strength: 'STRONG', high: 110, low: 100, close: 105 });
-    expect(decideEntry(cur, null, [], null)).toEqual({ side: 'sell', state: 1 });
+  it('sets the sell after weak support, then normal resistance', () => {
+    expect(decideEntry(normRes, weakSup, [], null)).toEqual({ side: 'sell', state: 1 });
   });
 
-  it('sets the buy when strong resistance meets E/R HIGH and R/E LOW', () => {
-    const cur = read({ ...er, deltaSide: 'BUY', strength: 'STRONG', high: 110, low: 100, close: 102 });
-    expect(decideEntry(cur, null, [], null)).toEqual({ side: 'buy', state: 1 });
+  it('sets the buy after weak resistance, then normal support', () => {
+    expect(decideEntry(normSup, weakRes, [], null)).toEqual({ side: 'buy', state: 1 });
   });
 
-  it('sets the buy when the book is support instead of normal resistance', () => {
-    const cur = read({ ...er, deltaSide: 'SELL', strength: 'NORMAL', high: 110, low: 100, close: 105 });
-    expect(decideEntry(cur, null, [], null)).toEqual({ side: 'buy', state: 1 });
-  });
-
-  it('sets the buy when resistance is only weak', () => {
-    const cur = read({ ...er, deltaSide: 'BUY', strength: 'WEAK', high: 110, low: 100, close: 102 });
-    expect(decideEntry(cur, null, [], null)).toEqual({ side: 'buy', state: 1 });
+  it('stays quiet when normal resistance has no weak support before it', () => {
+    expect(decideEntry(normRes, null, [], null)).toBeNull();
+    expect(decideEntry(normRes, weakRes, [], null)).toBeNull();
   });
 
   it('stays quiet when E/R is not HIGH', () => {
-    const cur = read({ deltaSide: 'BUY', strength: 'STRONG', effortResponse: 'NORMAL', responseEffort: 'LOW', high: 110, low: 100, close: 105 });
-    expect(decideEntry(cur, null, [], null)).toBeNull();
+    const cur = read({ ...normRes, effortResponse: 'NORMAL' });
+    expect(decideEntry(cur, weakSup, [], null)).toBeNull();
   });
 
   it('stays quiet when R/E is not LOW', () => {
-    const cur = read({ deltaSide: 'BUY', strength: 'STRONG', effortResponse: 'HIGH', responseEffort: 'NORMAL', high: 110, low: 100, close: 105 });
-    expect(decideEntry(cur, null, [], null)).toBeNull();
+    const cur = read({ ...normRes, responseEffort: 'NORMAL' });
+    expect(decideEntry(cur, weakSup, [], null)).toBeNull();
   });
 });
 

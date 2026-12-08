@@ -2,8 +2,8 @@
  * Candle entry script: one setup from E/R HIGH + R/E LOW.
  *
  * E/R HIGH and R/E LOW mean the candle's effort was inefficient (lots of delta,
- * little progress). Normal resistance on that candle is the sell. Any other
- * book grade is the buy.
+ * little progress). A sell is weak support, then normal resistance.
+ * A buy is the mirror: weak resistance, then normal support.
  *
  * Inputs are closed footprint bars and the delta-progress rows for the same bars.
  * Nothing here reads a later candle than the one being marked.
@@ -33,7 +33,7 @@ export type EntryState = 1;
 export type EntrySide = 'buy' | 'sell';
 
 export const ENTRY_DETAIL: Record<EntryState, string> = {
-  1: 'E/R HIGH, R/E LOW — normal resistance sells, otherwise buys',
+  1: 'E/R HIGH, R/E LOW — weak support then normal resistance sells; the mirror buys',
 };
 
 export interface EntryBar {
@@ -908,21 +908,28 @@ function levelAllowsJoin(recent: EntryRead[], cur: EntryRead, joining: EffortSid
   return true;
 }
 
+function isBook(row: EntryRead | null, kind: BookMark['kind'], grade: BookGrade): boolean {
+  if (!row) return false;
+  const book = bookRead(row);
+  return book?.kind === kind && book.grade === grade;
+}
+
 /**
- * One setup: E/R HIGH and R/E LOW on this candle.
- * Normal resistance (N RES) is the sell. Every other grade is the buy.
+ * One setup: E/R HIGH and R/E LOW on this candle, after the opposite weak grade.
+ * Weak support then normal resistance is the sell.
+ * Weak resistance then normal support is the buy.
  */
 export function decideEntry(
   cur: EntryRead | null,
-  _prev: EntryRead | null,
+  prev: EntryRead | null,
   _priors: EntryRead[],
   _prevSignal: { side: EntrySide } | null,
 ): EntrySignal | null {
-  if (!cur) return null;
+  if (!cur || !prev) return null;
   if (cur.effortResponse !== 'HIGH' || cur.responseEffort !== 'LOW') return null;
-  const book = bookRead(cur);
-  const normalRes = book?.kind === 'RESISTANCE' && book.grade === 'NORM';
-  return { side: normalRes ? 'sell' : 'buy', state: 1 };
+  if (isBook(prev, 'SUPPORT', 'WEAK') && isBook(cur, 'RESISTANCE', 'NORM')) return { side: 'sell', state: 1 };
+  if (isBook(prev, 'RESISTANCE', 'WEAK') && isBook(cur, 'SUPPORT', 'NORM')) return { side: 'buy', state: 1 };
+  return null;
 }
 
 function lower(s: string): string {
@@ -979,6 +986,7 @@ export function entryMarks(
       const buy = signal.side === 'buy';
       const word = buy ? 'BUY' : 'SELL';
       const book = bookRead(cur);
+      const priorBook = bookRead(prev);
       marks.set(time, {
         side: signal.side,
         state: signal.state,
@@ -988,7 +996,7 @@ export function entryMarks(
         tip: [
           `${word} ${signal.state}`,
           ENTRY_DETAIL[signal.state],
-          `${book?.text ?? 'No book grade'} · E/R ${cur.effortResponse} · R/E ${cur.responseEffort}`,
+          `${priorBook?.text ?? '—'} then ${book?.text ?? '—'} · E/R ${cur.effortResponse} · R/E ${cur.responseEffort}`,
           `Agg ${fmtSignedPct(cur.agg)} · Pas ${fmtSignedPct(cur.pas)}`,
           `Upside ${lower(cur.upside)} · downside ${lower(cur.downside)}`,
         ].join('\n'),

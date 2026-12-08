@@ -16736,7 +16736,7 @@ var process = globalThis.process || { env: {} };
   var BATTLE_CLOSE_WIN = 0.55;
   var BATTLE_EVEN_GAP_PCT = 6;
   var ENTRY_DETAIL = {
-    1: "E/R HIGH, R/E LOW \u2014 normal resistance sells, otherwise buys"
+    1: "E/R HIGH, R/E LOW \u2014 weak support then normal resistance sells; the mirror buys"
   };
   function barBattleVerdict(bar) {
     const buy = Math.max(0, bar.totalBuy ?? 0);
@@ -16937,12 +16937,17 @@ var process = globalThis.process || { env: {} };
     if (cur.prog != null && cur.prog >= ENTRY_REAL_PROG) return false;
     return closeCouldnt(cur, prev, side2);
   }
-  function decideEntry(cur, _prev, _priors, _prevSignal) {
-    if (!cur) return null;
+  function isBook(row, kind, grade) {
+    if (!row) return false;
+    const book = bookRead(row);
+    return book?.kind === kind && book.grade === grade;
+  }
+  function decideEntry(cur, prev, _priors, _prevSignal) {
+    if (!cur || !prev) return null;
     if (cur.effortResponse !== "HIGH" || cur.responseEffort !== "LOW") return null;
-    const book = bookRead(cur);
-    const normalRes = book?.kind === "RESISTANCE" && book.grade === "NORM";
-    return { side: normalRes ? "sell" : "buy", state: 1 };
+    if (isBook(prev, "SUPPORT", "WEAK") && isBook(cur, "RESISTANCE", "NORM")) return { side: "sell", state: 1 };
+    if (isBook(prev, "RESISTANCE", "WEAK") && isBook(cur, "SUPPORT", "NORM")) return { side: "buy", state: 1 };
+    return null;
   }
   function lower(s) {
     return s.replaceAll("_", " ").toLowerCase();
@@ -16978,6 +16983,7 @@ var process = globalThis.process || { env: {} };
         const buy = signal.side === "buy";
         const word = buy ? "BUY" : "SELL";
         const book = bookRead(cur);
+        const priorBook = bookRead(prev);
         marks.set(time, {
           side: signal.side,
           state: signal.state,
@@ -16987,7 +16993,7 @@ var process = globalThis.process || { env: {} };
           tip: [
             `${word} ${signal.state}`,
             ENTRY_DETAIL[signal.state],
-            `${book?.text ?? "No book grade"} \xB7 E/R ${cur.effortResponse} \xB7 R/E ${cur.responseEffort}`,
+            `${priorBook?.text ?? "\u2014"} then ${book?.text ?? "\u2014"} \xB7 E/R ${cur.effortResponse} \xB7 R/E ${cur.responseEffort}`,
             `Agg ${fmtSignedPct(cur.agg)} \xB7 Pas ${fmtSignedPct(cur.pas)}`,
             `Upside ${lower(cur.upside)} \xB7 downside ${lower(cur.downside)}`
           ].join("\n")
