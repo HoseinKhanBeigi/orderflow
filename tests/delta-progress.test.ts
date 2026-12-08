@@ -300,7 +300,7 @@ describe('below-candle labels', () => {
     const bars = historyThen({ open: 100, close: 100.02, high: 100.4, low: 99.6, totalBuy: 200, totalSell: 40 });
     const last = annotateDeltaProgress(bars, ready).at(-1)!;
     const metrics = deltaProgressLabelRows(last, 'METRICS');
-    expect(metrics.map((row) => row.key)).toEqual(['strength', 'ratio', 'progress', 'effort']);
+    expect(metrics.map((row) => row.key)).toEqual(['strength', 'ratio', 'progress', 'sizeEffort', 'effort']);
     expect(metrics.some((row) => row.text.includes('BUYER NP') || row.text.includes('BUY Δ'))).toBe(true);
     expect(deltaProgressLabelRows(last, 'OFF')).toEqual([]);
   });
@@ -317,20 +317,22 @@ describe('below-candle labels', () => {
     expect(dense.every((row) => row.key === 'effort' || row.key === 'ratio' || row.key === 'strength')).toBe(true);
   });
 
-  it('effort/response mode shows effort, response, E/R, and R/E labels', () => {
+  it('effort/response mode shows effort, response, SZ/E, E/R, and R/E labels', () => {
     const bars = longHistoryThen({ open: 100, close: 100.02, high: 100.4, low: 99.6, totalBuy: 200, totalSell: 40 });
     const last = annotateDeltaProgress(bars, ready).at(-1)!;
     const rows = deltaProgressLabelRows(last, 'EFFORT_RESPONSE');
-    expect(rows.map((row) => row.key)).toEqual(['effortLevel', 'response', 'effortResponse', 'responseEffort']);
+    expect(rows.map((row) => row.key)).toEqual(['effortLevel', 'response', 'sizeEffort', 'effortResponse', 'responseEffort']);
     expect(rows[0]!.text).toMatch(/^EFFORT BUY /);
     expect(rows[1]!.text).toMatch(/^RESPONSE /);
-    expect(rows[2]!.text).toMatch(/^E\/R /);
-    expect(rows[3]!.text).toMatch(/^R\/E /);
+    expect(rows[2]!.text).toMatch(/^SZ\/E \d+\.\d{2}$/);
+    expect(rows[3]!.text).toMatch(/^E\/R /);
+    expect(rows[4]!.text).toMatch(/^R\/E /);
     const dense = deltaProgressLabelRows(last, 'EFFORT_RESPONSE', { dense: true });
     expect(dense[0]!.text).toMatch(/^E B /);
     expect(dense[1]!.text).toMatch(/^R /);
-    expect(dense[2]!.text).toMatch(/^ER /);
-    expect(dense[3]!.text).toMatch(/^RE /);
+    expect(dense[2]!.text).toMatch(/^SE \d+\.\d{2}$/);
+    expect(dense[3]!.text).toMatch(/^ER /);
+    expect(dense[4]!.text).toMatch(/^RE /);
   });
 
   it('does not emit a placeholder row when the state is unavailable', () => {

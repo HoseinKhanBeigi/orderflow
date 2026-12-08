@@ -166,7 +166,7 @@ export interface DeltaProgressResult {
 }
 
 export interface DeltaLabelRow {
-  key: 'strength' | 'ratio' | 'progress' | 'effort' | 'effortLevel' | 'response' | 'effortResponse' | 'responseEffort';
+  key: 'strength' | 'ratio' | 'progress' | 'effort' | 'effortLevel' | 'response' | 'sizeEffort' | 'effortResponse' | 'responseEffort';
   text: string;
   /** Higher priority survives dense zoom. */
   priority: number;
@@ -749,15 +749,11 @@ export function responseGotLabelText(result: DeltaProgressResult, dense = false)
   return dense ? `R ${result.responseGotPct}%` : `resp ${result.responseGotPct}%`;
 }
 
-/** Absorption vs body (body only, no shadows). High ABS number = absorption-like. */
-export function absorptionBodyLabelText(result: DeltaProgressResult, dense = false): string | null {
-  if (result.absorptionBodyRatio == null || !Number.isFinite(result.absorptionBodyRatio)) return null;
-  const abs = result.absorptionBodyRatio.toFixed(2);
-  if (result.bodyEffortRatio == null || !Number.isFinite(result.bodyEffortRatio)) {
-    return dense ? `A ${abs}` : `ABS ${abs}`;
-  }
-  const be = result.bodyEffortRatio.toFixed(2);
-  return dense ? `A ${abs}·${be}` : `ABS ${abs} · B/E ${be}`;
+/** Candle body size ÷ effort (body only, no shadows). */
+export function sizeEffortLabelText(result: DeltaProgressResult, dense = false): string | null {
+  if (result.bodyEffortRatio == null || !Number.isFinite(result.bodyEffortRatio)) return null;
+  const n = result.bodyEffortRatio.toFixed(2);
+  return dense ? `SE ${n}` : `SZ/E ${n}`;
 }
 
 export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaProgressConfig = DEFAULT_DELTA_PROGRESS_CONFIG): string {
@@ -774,10 +770,7 @@ export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaP
     `Effort÷Response: ${result.effortResponseState}${result.effortResponsePercentile == null ? '' : ` · ${result.effortResponsePercentile.toFixed(0)}th pct`}${result.effortResponseRatio == null ? '' : ` · raw ${result.effortResponseRatio.toFixed(1)}`}`,
     `Response÷Effort: ${result.responseEffortState}${result.responseEffortPercentile == null ? '' : ` · ${result.responseEffortPercentile.toFixed(0)}th pct`}${result.responseEffortRatio == null ? '' : ` · raw ${result.responseEffortRatio.toExponential(2)}`}`,
     `Candle body: ${result.candleBodyPct == null ? 'unavailable' : `${result.candleBodyPct.toFixed(2)}% of price (no shadows)`}`,
-    `ABS (E÷body): ${result.absorptionBodyRatio == null ? 'unavailable' : result.absorptionBodyRatio.toFixed(2)}${result.absorptionBodyPercentile == null ? '' : ` · ${result.absorptionBodyPercentile.toFixed(0)}th pct`}`,
-    `B/E (body÷E): ${result.bodyEffortRatio == null ? 'unavailable' : result.bodyEffortRatio.toFixed(2)}`,
-    `Body E/R: ${result.absorptionEffortResponseState}`,
-    `Body R/E: ${result.absorptionResponseEffortState}`,
+    `Size÷Effort: ${result.bodyEffortRatio == null ? 'unavailable' : result.bodyEffortRatio.toFixed(2)}`,
     `Expected response: ${result.expectedProgressATR == null ? 'unavailable' : `${result.expectedProgressATR.toFixed(3)} ATR`}`,
     `Response got: ${result.responseGotPct == null ? 'unavailable' : `${result.responseGotPct}% of expected`}`,
     `Data: ${result.dataQuality}`,
@@ -787,7 +780,7 @@ export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaP
     `Low progress ≤ ${config.lowProgressAtr} ATR`,
     `E/R = |Δ| / max(|progress ATR|, ${config.effortResponseProgressFloor}) · HIGH = inefficient`,
     `R/E = |progress ATR| / max(|Δ|, ${config.responseEffortDeltaFloor}) · HIGH = efficient`,
-    'ABS = |ΔR%| / max(body%, floor) = body Effort÷Response · B/E = body% / max(|ΔR%|, 1) = body Response÷Effort · no shadows',
+    'SZ/E = (|close − open| / close × 100) / max(|delta ratio %|, 1) · body only, no shadows',
     `resp % = |progress ATR| / expected ATR for this effort (against = 0%, capped at ${RESPONSE_GOT_PCT_CAP}%)`,
     'AGST = price moved against delta',
     '',
@@ -815,11 +808,12 @@ export function deltaProgressLabelRows(
   if (mode === 'EFFORT_RESPONSE') {
     const effortLevel = effortLevelLabelText(result, dense);
     const response = responseLabelText(result.priceProgressState, dense);
-    // Use ATR-based E/R & R/E labels (ABS/B/E numeric under-candle label removed).
+    const sizeEffort = sizeEffortLabelText(result, dense);
     const er = effortResponseLabelText(result.effortResponseState, dense);
     const re = responseEffortLabelText(result.responseEffortState, dense);
     if (effortLevel) rows.push({ key: 'effortLevel', text: effortLevel, priority: 100, tip });
     if (response) rows.push({ key: 'response', text: response, priority: 90, tip });
+    if (sizeEffort) rows.push({ key: 'sizeEffort', text: sizeEffort, priority: 85, tip });
     if (er) rows.push({ key: 'effortResponse', text: er, priority: 80, tip });
     if (re) rows.push({ key: 'responseEffort', text: re, priority: 70, tip });
     return rows;
@@ -829,6 +823,7 @@ export function deltaProgressLabelRows(
   const ratio = result.deltaRatioPercent == null ? null : `ΔR ${fmtRatio(result.deltaRatioPercent)}`;
   const progress = result.directionalProgressATR == null ? null : `PROG ${fmtProg(result.directionalProgressATR)}`;
   const effort = effortLabelText(result.effortResultState, dense);
+  const sizeEffort = sizeEffortLabelText(result, dense);
 
   if (mode === 'COMPACT') {
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
@@ -842,6 +837,7 @@ export function deltaProgressLabelRows(
     }
     if (ratio) rows.push({ key: 'ratio', text: ratio, priority: 90, tip });
     if (progress && !dense) rows.push({ key: 'progress', text: progress, priority: 50, tip });
+    if (sizeEffort && !dense) rows.push({ key: 'sizeEffort', text: sizeEffort, priority: 55, tip });
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
   }
 
@@ -851,11 +847,12 @@ export function deltaProgressLabelRows(
       strength: 0,
       ratio: 1,
       progress: 2,
-      effort: 3,
-      effortLevel: 4,
-      response: 5,
-      effortResponse: 6,
-      responseEffort: 7,
+      sizeEffort: 3,
+      effort: 4,
+      effortLevel: 5,
+      response: 6,
+      effortResponse: 7,
+      responseEffort: 8,
     };
     return order[a.key] - order[b.key];
   });
