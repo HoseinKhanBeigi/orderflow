@@ -104,28 +104,35 @@ describe('barBattleVerdict', () => {
 });
 
 describe('decideEntry E/R HIGH + R/E LOW', () => {
-  it('fades buy effort when E/R is HIGH and R/E is LOW', () => {
-    const cur = read({ deltaSide: 'BUY', effortResponse: 'HIGH', responseEffort: 'LOW' });
+  const er = { effortResponse: 'HIGH', responseEffort: 'LOW' } as const;
+
+  it('sets the sell when normal resistance meets E/R HIGH and R/E LOW', () => {
+    const cur = read({ ...er, deltaSide: 'BUY', strength: 'STRONG', high: 110, low: 100, close: 105 });
     expect(decideEntry(cur, null, [], null)).toEqual({ side: 'sell', state: 1 });
   });
 
-  it('fades sell effort when E/R is HIGH and R/E is LOW', () => {
-    const cur = read({ deltaSide: 'SELL', effortResponse: 'HIGH', responseEffort: 'LOW' });
+  it('sets the buy when strong resistance meets E/R HIGH and R/E LOW', () => {
+    const cur = read({ ...er, deltaSide: 'BUY', strength: 'STRONG', high: 110, low: 100, close: 102 });
+    expect(decideEntry(cur, null, [], null)).toEqual({ side: 'buy', state: 1 });
+  });
+
+  it('sets the buy when the book is support instead of normal resistance', () => {
+    const cur = read({ ...er, deltaSide: 'SELL', strength: 'NORMAL', high: 110, low: 100, close: 105 });
+    expect(decideEntry(cur, null, [], null)).toEqual({ side: 'buy', state: 1 });
+  });
+
+  it('sets the buy when resistance is only weak', () => {
+    const cur = read({ ...er, deltaSide: 'BUY', strength: 'WEAK', high: 110, low: 100, close: 102 });
     expect(decideEntry(cur, null, [], null)).toEqual({ side: 'buy', state: 1 });
   });
 
   it('stays quiet when E/R is not HIGH', () => {
-    const cur = read({ deltaSide: 'BUY', effortResponse: 'NORMAL', responseEffort: 'LOW' });
+    const cur = read({ deltaSide: 'BUY', strength: 'STRONG', effortResponse: 'NORMAL', responseEffort: 'LOW', high: 110, low: 100, close: 105 });
     expect(decideEntry(cur, null, [], null)).toBeNull();
   });
 
   it('stays quiet when R/E is not LOW', () => {
-    const cur = read({ deltaSide: 'SELL', effortResponse: 'HIGH', responseEffort: 'NORMAL' });
-    expect(decideEntry(cur, null, [], null)).toBeNull();
-  });
-
-  it('stays quiet without a directional delta side', () => {
-    const cur = read({ deltaSide: 'NONE', effortResponse: 'HIGH', responseEffort: 'LOW' });
+    const cur = read({ deltaSide: 'BUY', strength: 'STRONG', effortResponse: 'HIGH', responseEffort: 'NORMAL', high: 110, low: 100, close: 105 });
     expect(decideEntry(cur, null, [], null)).toBeNull();
   });
 });

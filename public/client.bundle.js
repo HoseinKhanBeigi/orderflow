@@ -16736,7 +16736,7 @@ var process = globalThis.process || { env: {} };
   var BATTLE_CLOSE_WIN = 0.55;
   var BATTLE_EVEN_GAP_PCT = 6;
   var ENTRY_DETAIL = {
-    1: "E/R HIGH, R/E LOW \u2014 fade absorbed effort"
+    1: "E/R HIGH, R/E LOW \u2014 normal resistance sells, otherwise buys"
   };
   function barBattleVerdict(bar) {
     const buy = Math.max(0, bar.totalBuy ?? 0);
@@ -16940,9 +16940,9 @@ var process = globalThis.process || { env: {} };
   function decideEntry(cur, _prev, _priors, _prevSignal) {
     if (!cur) return null;
     if (cur.effortResponse !== "HIGH" || cur.responseEffort !== "LOW") return null;
-    if (cur.deltaSide === "BUY") return { side: "sell", state: 1 };
-    if (cur.deltaSide === "SELL") return { side: "buy", state: 1 };
-    return null;
+    const book = bookRead(cur);
+    const normalRes = book?.kind === "RESISTANCE" && book.grade === "NORM";
+    return { side: normalRes ? "sell" : "buy", state: 1 };
   }
   function lower(s) {
     return s.replaceAll("_", " ").toLowerCase();
@@ -16977,7 +16977,7 @@ var process = globalThis.process || { env: {} };
       if (signal.side !== openSide && !marks.has(time)) {
         const buy = signal.side === "buy";
         const word = buy ? "BUY" : "SELL";
-        const faded = buy ? "sell" : "buy";
+        const book = bookRead(cur);
         marks.set(time, {
           side: signal.side,
           state: signal.state,
@@ -16987,7 +16987,7 @@ var process = globalThis.process || { env: {} };
           tip: [
             `${word} ${signal.state}`,
             ENTRY_DETAIL[signal.state],
-            `Fade ${faded} effort \xB7 E/R ${cur.effortResponse} \xB7 R/E ${cur.responseEffort}`,
+            `${book?.text ?? "No book grade"} \xB7 E/R ${cur.effortResponse} \xB7 R/E ${cur.responseEffort}`,
             `Agg ${fmtSignedPct(cur.agg)} \xB7 Pas ${fmtSignedPct(cur.pas)}`,
             `Upside ${lower(cur.upside)} \xB7 downside ${lower(cur.downside)}`
           ].join("\n")

@@ -2,8 +2,8 @@
  * Candle entry script: one setup from E/R HIGH + R/E LOW.
  *
  * E/R HIGH and R/E LOW mean the candle's effort was inefficient (lots of delta,
- * little progress). The mark fades that effort side: buy effort → SELL 1,
- * sell effort → BUY 1. Other states are removed.
+ * little progress). Normal resistance on that candle is the sell. Any other
+ * book grade is the buy.
  *
  * Inputs are closed footprint bars and the delta-progress rows for the same bars.
  * Nothing here reads a later candle than the one being marked.
@@ -33,7 +33,7 @@ export type EntryState = 1;
 export type EntrySide = 'buy' | 'sell';
 
 export const ENTRY_DETAIL: Record<EntryState, string> = {
-  1: 'E/R HIGH, R/E LOW — fade absorbed effort',
+  1: 'E/R HIGH, R/E LOW — normal resistance sells, otherwise buys',
 };
 
 export interface EntryBar {
@@ -910,7 +910,7 @@ function levelAllowsJoin(recent: EntryRead[], cur: EntryRead, joining: EffortSid
 
 /**
  * One setup: E/R HIGH and R/E LOW on this candle.
- * That is inefficient effort — fade it. Buy effort → SELL 1. Sell effort → BUY 1.
+ * Normal resistance (N RES) is the sell. Every other grade is the buy.
  */
 export function decideEntry(
   cur: EntryRead | null,
@@ -920,9 +920,9 @@ export function decideEntry(
 ): EntrySignal | null {
   if (!cur) return null;
   if (cur.effortResponse !== 'HIGH' || cur.responseEffort !== 'LOW') return null;
-  if (cur.deltaSide === 'BUY') return { side: 'sell', state: 1 };
-  if (cur.deltaSide === 'SELL') return { side: 'buy', state: 1 };
-  return null;
+  const book = bookRead(cur);
+  const normalRes = book?.kind === 'RESISTANCE' && book.grade === 'NORM';
+  return { side: normalRes ? 'sell' : 'buy', state: 1 };
 }
 
 function lower(s: string): string {
@@ -978,7 +978,7 @@ export function entryMarks(
     if (signal.side !== openSide && !marks.has(time)) {
       const buy = signal.side === 'buy';
       const word = buy ? 'BUY' : 'SELL';
-      const faded = buy ? 'sell' : 'buy';
+      const book = bookRead(cur);
       marks.set(time, {
         side: signal.side,
         state: signal.state,
@@ -988,7 +988,7 @@ export function entryMarks(
         tip: [
           `${word} ${signal.state}`,
           ENTRY_DETAIL[signal.state],
-          `Fade ${faded} effort · E/R ${cur.effortResponse} · R/E ${cur.responseEffort}`,
+          `${book?.text ?? 'No book grade'} · E/R ${cur.effortResponse} · R/E ${cur.responseEffort}`,
           `Agg ${fmtSignedPct(cur.agg)} · Pas ${fmtSignedPct(cur.pas)}`,
           `Upside ${lower(cur.upside)} · downside ${lower(cur.downside)}`,
         ].join('\n'),
