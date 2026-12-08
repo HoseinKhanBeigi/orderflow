@@ -143,10 +143,13 @@ export interface DeltaProgressResult {
    * 100 ≈ got a normal response for this effort.
    */
   responseGotPct: number | null;
-  /** Candle body as % of price: |close − open| / close × 100. */
+  /** Candle body as % of price: |close − open| / close × 100 (no shadows). */
   candleBodyPct: number | null;
-  /** Candle body % divided by |delta ratio %|. */
-  candleBodyDeltaRatio: number | null;
+  /**
+   * Absorption vs body: |delta ratio %| / max(body %, floor).
+   * High = lots of delta lean for little body move (absorption-like).
+   */
+  absorptionBodyRatio: number | null;
   dataQuality: DeltaProgressQuality;
   atr: number | null;
   displacementRaw: number | null;
@@ -154,7 +157,7 @@ export interface DeltaProgressResult {
 }
 
 export interface DeltaLabelRow {
-  key: 'strength' | 'ratio' | 'progress' | 'effort' | 'effortLevel' | 'response' | 'bodyDelta' | 'effortResponse' | 'responseEffort';
+  key: 'strength' | 'ratio' | 'progress' | 'effort' | 'effortLevel' | 'response' | 'absBody' | 'effortResponse' | 'responseEffort';
   text: string;
   /** Higher priority survives dense zoom. */
   priority: number;
@@ -227,16 +230,23 @@ export function candleBodyPct(bar: OhlcLike): number | null {
   return Number.isFinite(pct) ? pct : null;
 }
 
-export function candleBodyDeltaRatioOf(
+/** Body floor (% of price) so a flat doji does not explode ABS. */
+export const ABSORPTION_BODY_FLOOR_PCT = 0.01;
+
+/**
+ * Absorption ratio from body only (no shadows):
+ * |delta ratio %| / max(body %, floor). High = absorption-like.
+ */
+export function absorptionBodyRatioOf(
   candleBodyPctValue: number | null,
   deltaRatioPct: number | null,
-  deltaRatioFloorPct = 1,
+  bodyFloorPct = ABSORPTION_BODY_FLOOR_PCT,
 ): number | null {
   if (candleBodyPctValue == null || !Number.isFinite(candleBodyPctValue)) return null;
   if (deltaRatioPct == null || !Number.isFinite(deltaRatioPct)) return null;
-  const floor = deltaRatioFloorPct > 0 && Number.isFinite(deltaRatioFloorPct) ? deltaRatioFloorPct : 1;
-  const denom = Math.max(Math.abs(deltaRatioPct), floor);
-  const ratio = candleBodyPctValue / denom;
+  const floor = bodyFloorPct > 0 && Number.isFinite(bodyFloorPct) ? bodyFloorPct : ABSORPTION_BODY_FLOOR_PCT;
+  const denom = Math.max(candleBodyPctValue, floor);
+  const ratio = Math.abs(deltaRatioPct) / denom;
   return Number.isFinite(ratio) ? ratio : null;
 }
 
@@ -440,7 +450,7 @@ export function annotateDeltaProgress(
     const disp = ohlcOk ? computeDisplacement(bar, { atr }) : null;
     const displacementRaw = disp && Number.isFinite(disp.displacementRaw) ? disp.displacementRaw : null;
     const candleBodyPctValue = ohlcOk ? candleBodyPct(bar) : null;
-    const candleBodyDeltaRatio = candleBodyDeltaRatioOf(candleBodyPctValue, ratio);
+    const absorptionBodyRatio = absorptionBodyRatioOf(candleBodyPctValue, ratio);
     let directionalProgressATR: number | null = null;
     let priceProgressState: PriceProgressState = 'UNAVAILABLE';
     let progressMagnitude: ProgressMagnitude = null;
@@ -506,7 +516,7 @@ export function annotateDeltaProgress(
       expectedProgressATR: null,
       responseGotPct: null,
       candleBodyPct: candleBodyPctValue,
-      candleBodyDeltaRatio,
+      absorptionBodyRatio,
       dataQuality,
       atr,
       displacementRaw,
@@ -587,7 +597,7 @@ function emptyResult(time: number, incomplete: boolean): DeltaProgressResult {
     expectedProgressATR: null,
     responseGotPct: null,
     candleBodyPct: null,
-    candleBodyDeltaRatio: null,
+    absorptionBodyRatio: null,
     dataQuality: 'UNAVAILABLE',
     atr: null,
     displacementRaw: null,
@@ -675,10 +685,10 @@ export function responseGotLabelText(result: DeltaProgressResult, dense = false)
   return dense ? `R ${result.responseGotPct}%` : `resp ${result.responseGotPct}%`;
 }
 
-/** Candle body vs |delta ratio|. */
-export function candleBodyDeltaLabelText(result: DeltaProgressResult, dense = false): string | null {
-  if (result.candleBodyDeltaRatio == null || !Number.isFinite(result.candleBodyDeltaRatio)) return null;
-  return dense ? `BΔ ${result.candleBodyDeltaRatio.toFixed(2)}` : `B/Δ ${result.candleBodyDeltaRatio.toFixed(2)}`;
+/** Absorption vs body (body only, no shadows). High = absorption-like. */
+export function absorptionBodyLabelText(result: DeltaProgressResult, dense = false): string | null {
+  if (result.absorptionBodyRatio == null || !Number.isFinite(result.absorptionBodyRatio)) return null;
+  return dense ? `A ${result.absorptionBodyRatio.toFixed(2)}` : `ABS ${result.absorptionBodyRatio.toFixed(2)}`;
 }
 
 export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaProgressConfig = DEFAULT_DELTA_PROGRESS_CONFIG): string {
@@ -694,8 +704,8 @@ export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaP
     `Effort / result: ${result.effortResultState}`,
     `Effort÷Response: ${result.effortResponseState}${result.effortResponsePercentile == null ? '' : ` · ${result.effortResponsePercentile.toFixed(0)}th pct`}${result.effortResponseRatio == null ? '' : ` · raw ${result.effortResponseRatio.toFixed(1)}`}`,
     `Response÷Effort: ${result.responseEffortState}${result.responseEffortPercentile == null ? '' : ` · ${result.responseEffortPercentile.toFixed(0)}th pct`}${result.responseEffortRatio == null ? '' : ` · raw ${result.responseEffortRatio.toExponential(2)}`}`,
-    `Candle body: ${result.candleBodyPct == null ? 'unavailable' : `${result.candleBodyPct.toFixed(2)}% of price`}`,
-    `Body÷Delta: ${result.candleBodyDeltaRatio == null ? 'unavailable' : result.candleBodyDeltaRatio.toFixed(2)}`,
+    `Candle body: ${result.candleBodyPct == null ? 'unavailable' : `${result.candleBodyPct.toFixed(2)}% of price (no shadows)`}`,
+    `Absorption÷Body: ${result.absorptionBodyRatio == null ? 'unavailable' : result.absorptionBodyRatio.toFixed(2)}`,
     `Expected response: ${result.expectedProgressATR == null ? 'unavailable' : `${result.expectedProgressATR.toFixed(3)} ATR`}`,
     `Response got: ${result.responseGotPct == null ? 'unavailable' : `${result.responseGotPct}% of expected`}`,
     `Data: ${result.dataQuality}`,
@@ -705,7 +715,7 @@ export function deltaProgressTooltip(result: DeltaProgressResult, config: DeltaP
     `Low progress ≤ ${config.lowProgressAtr} ATR`,
     `E/R = |Δ| / max(|progress ATR|, ${config.effortResponseProgressFloor}) · HIGH = inefficient`,
     `R/E = |progress ATR| / max(|Δ|, ${config.responseEffortDeltaFloor}) · HIGH = efficient`,
-    'B/Δ = (|close − open| / close × 100) / max(|delta ratio %|, 1)',
+    `ABS = |delta ratio %| / max(|close − open| / close × 100, ${ABSORPTION_BODY_FLOOR_PCT}) · body only, no shadows · HIGH = absorption-like`,
     `resp % = |progress ATR| / expected ATR for this effort (against = 0%, capped at ${RESPONSE_GOT_PCT_CAP}%)`,
     'AGST = price moved against delta',
     '',
@@ -733,12 +743,12 @@ export function deltaProgressLabelRows(
   if (mode === 'EFFORT_RESPONSE') {
     const effortLevel = effortLevelLabelText(result, dense);
     const response = responseLabelText(result.priceProgressState, dense);
-    const bodyDelta = candleBodyDeltaLabelText(result, dense);
+    const absBody = absorptionBodyLabelText(result, dense);
     const er = effortResponseLabelText(result.effortResponseState, dense);
     const re = responseEffortLabelText(result.responseEffortState, dense);
     if (effortLevel) rows.push({ key: 'effortLevel', text: effortLevel, priority: 100, tip });
     if (response) rows.push({ key: 'response', text: response, priority: 90, tip });
-    if (bodyDelta) rows.push({ key: 'bodyDelta', text: bodyDelta, priority: 85, tip });
+    if (absBody) rows.push({ key: 'absBody', text: absBody, priority: 85, tip });
     if (er) rows.push({ key: 'effortResponse', text: er, priority: 80, tip });
     if (re) rows.push({ key: 'responseEffort', text: re, priority: 70, tip });
     return rows;
@@ -748,7 +758,7 @@ export function deltaProgressLabelRows(
   const ratio = result.deltaRatioPercent == null ? null : `ΔR ${fmtRatio(result.deltaRatioPercent)}`;
   const progress = result.directionalProgressATR == null ? null : `PROG ${fmtProg(result.directionalProgressATR)}`;
   const effort = effortLabelText(result.effortResultState, dense);
-  const bodyDelta = candleBodyDeltaLabelText(result, dense);
+  const absBody = absorptionBodyLabelText(result, dense);
 
   if (mode === 'COMPACT') {
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
@@ -762,7 +772,7 @@ export function deltaProgressLabelRows(
     }
     if (ratio) rows.push({ key: 'ratio', text: ratio, priority: 90, tip });
     if (progress && !dense) rows.push({ key: 'progress', text: progress, priority: 50, tip });
-    if (bodyDelta && !dense) rows.push({ key: 'bodyDelta', text: bodyDelta, priority: 55, tip });
+    if (absBody && !dense) rows.push({ key: 'absBody', text: absBody, priority: 55, tip });
     if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
   }
 
@@ -772,7 +782,7 @@ export function deltaProgressLabelRows(
       strength: 0,
       ratio: 1,
       progress: 2,
-      bodyDelta: 3,
+      absBody: 3,
       effort: 4,
       effortLevel: 5,
       response: 6,
