@@ -26,4 +26,6 @@ export { prepareSeries, fitModels, predictModel } from './models.js';
 export { generateSyntheticFootprints } from './synthetic.js';
 export { HsermRealtimeSession } from './realtime.js';
 export { runSyntheticExperiment } from './experiment.js';
+export { predictEachCandle, candlePredictionsCsv } from './predict-candles.js';
+export type { CandlePrediction } from './predict-candles.js';
 export type * from './types.js';

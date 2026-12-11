@@ -23,6 +23,7 @@ import {
 } from '../src/hserm/index.js';
 import { eigenvalues, symmetricEigen } from '../src/hserm/linalg.js';
 import { fitModels, predictModel } from '../src/hserm/models.js';
+import { predictEachCandle } from '../src/hserm/predict-candles.js';
 
 const config = mergeHsermConfig({ lookback: 5, minTrain: 80, evalStride: 6, logisticSteps: 40, walkStep: 40 });
 
@@ -275,6 +276,18 @@ describe('HSERM models and walk-forward scores', () => {
     const prediction = predictModel(prepared, fitted, 100, 'M5');
     expect(prediction.index).toBe(100);
     expect(prediction.probabilities.up + prediction.probabilities.down + prediction.probabilities.neutral).toBeCloseTo(1, 6);
+  });
+
+  it('returns one prediction for each eligible candle', () => {
+    const bars = generateSyntheticFootprints(180, 4);
+    const rows = predictEachCandle(bars, {
+      model: 'M6',
+      config: { lookback: 5, minTrain: 80, walkStep: 40, logisticSteps: 30, neighbors: 12 },
+    });
+    expect(rows.length).toBeGreaterThan(20);
+    for (let i = 1; i < rows.length; i++) expect(rows[i]!.index).toBe(rows[i - 1]!.index + 1);
+    expect(rows[0]!.pUp + rows[0]!.pDown + rows[0]!.pNeutral).toBeCloseTo(1, 6);
+    expect(rows.at(-1)!.index).toBe(bars.length - 1);
   });
 
   it('renders state-space visualizations', () => {

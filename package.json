@@ -20,7 +20,8 @@
     "dashboard": "tsx scripts/live-server.ts",
     "ui": "tsx scripts/live-server.ts",
     "backfill": "tsx scripts/backfill-footprint.ts",
-    "hserm": "tsx scripts/hserm-experiment.ts"
+    "hserm": "tsx scripts/hserm-experiment.ts",
+    "hserm:predict": "tsx scripts/hserm-predict.ts"
   },
   "packageManager": "pnpm@10.26.1",
   "engines": {
