@@ -24,6 +24,7 @@ import {
 import { eigenvalues, symmetricEigen } from '../src/hserm/linalg.js';
 import { fitModels, predictModel } from '../src/hserm/models.js';
 import { predictEachCandle } from '../src/hserm/predict-candles.js';
+import { chartCandlePredictions } from '../src/hserm/browser.js';
 
 const config = mergeHsermConfig({ lookback: 5, minTrain: 80, evalStride: 6, logisticSteps: 40, walkStep: 40 });
 
@@ -288,6 +289,28 @@ describe('HSERM models and walk-forward scores', () => {
     for (let i = 1; i < rows.length; i++) expect(rows[i]!.index).toBe(rows[i - 1]!.index + 1);
     expect(rows[0]!.pUp + rows[0]!.pDown + rows[0]!.pNeutral).toBeCloseTo(1, 6);
     expect(rows.at(-1)!.index).toBe(bars.length - 1);
+  });
+
+  it('places each chart prediction on the candle it forecasts', () => {
+    const bars = generateSyntheticFootprints(140, 6).map((bar) => ({
+      time: bar.time!,
+      open: bar.open!,
+      high: bar.high!,
+      low: bar.low!,
+      close: bar.close!,
+      totalBuy: bar.totalBuy,
+      totalSell: bar.totalSell,
+      levels: bar.levels as Array<{ price: number; buy: number; sell: number }>,
+    }));
+    const view = chartCandlePredictions(bars, null);
+    const times = Object.keys(view.byTime).map(Number);
+    expect(times.length).toBeGreaterThan(10);
+    const sampleTime = times[0]!;
+    const call = view.byTime[String(sampleTime)]!;
+    expect(call.nextTime).toBe(sampleTime);
+    expect(call.time).toBeLessThan(sampleTime);
+    expect(view.nextCall).not.toBeNull();
+    expect(view.nextFromTime).toBe(bars.at(-1)!.time);
   });
 
   it('renders state-space visualizations', () => {

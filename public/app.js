@@ -1,4 +1,5 @@
 import { StermEngine, transitionForecasts, spatialRatio, MEM } from './sterm.js?v=sterm-v1';
+import { chartCandlePredictions } from './hserm.js?v=hserm-chart-v1';
 const _noopEl = {
   textContent: '',
   innerHTML: '',
@@ -5412,6 +5413,147 @@ function drawStermColumn(ctx, view, run, idx, g) {
   ctx.restore();
 }
 
+const hsermChartCache = new Map();
+const hsermKlineHistory = new Map();
+const hsermKlinePending = new Set();
+
+function hsermHistoryKey(symbol) {
+  return `${footprintMarket()}|${symbol}|${chartTfMinutes}|${klineExchange()}`;
+}
+
+function klineRowsToHsermBars(rows, tf) {
+  let candles = (Array.isArray(rows) ? rows : [])
+    .map((k) => ({
+      time: Math.floor(Number(k[0]) / 1000),
+      open: Number(k[1]),
+      high: Number(k[2]),
+      low: Number(k[3]),
+      close: Number(k[4]),
+      volume: Number(k[5] ?? 0),
+      quote: Number(k[6] ?? 0),
+      takerBuy: Number(k[7] ?? NaN),
+    }))
+    .filter((c) => Number.isFinite(c.time) && Number.isFinite(c.open) && Number.isFinite(c.close));
+  if (tf === 45 && typeof aggregateToMinutes === 'function') candles = aggregateToMinutes(candles, 45);
+  return candles.map((c) => {
+    const quote = Number.isFinite(c.quote) && c.quote > 0 ? c.quote : 0;
+    const buyFrac = Number.isFinite(c.takerBuy) && c.volume > 0 ? Math.min(1, Math.max(0, c.takerBuy / c.volume)) : 0.5;
+    return {
+      time: c.time,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close,
+      totalBuy: quote * buyFrac,
+      totalSell: quote * (1 - buyFrac),
+      levels: [],
+      proxy: true,
+    };
+  });
+}
+
+function ensureHsermHistory(symbol) {
+  const key = hsermHistoryKey(symbol);
+  const cached = hsermKlineHistory.get(key);
+  if (cached && Date.now() - cached.at < 60_000) return;
+  if (hsermKlinePending.has(key)) return;
+  hsermKlinePending.add(key);
+  const exchange = klineExchange();
+  const market = footprintMarket();
+  fetch(`/api/klines?symbol=${encodeURIComponent(symbol)}&interval=${fpKlineInterval(chartTfMinutes)}&exchange=${encodeURIComponent(exchange)}&market=${encodeURIComponent(market)}&limit=240`)
+    .then((res) => res.json())
+    .then((rows) => {
+      hsermKlineHistory.set(key, { at: Date.now(), bars: klineRowsToHsermBars(rows, chartTfMinutes) });
+      hsermChartCache.clear();
+      scheduleDraw(symbol);
+    })
+    .catch(() => {
+      hsermKlineHistory.set(key, { at: Date.now(), bars: [] });
+    })
+    .finally(() => hsermKlinePending.delete(key));
+}
+
+function hsermInputBars(symbol, bars) {
+  const history = hsermKlineHistory.get(hsermHistoryKey(symbol))?.bars ?? [];
+  if (!history.length) return bars;
+  const byTime = new Map();
+  for (const bar of history) byTime.set(bar.time, bar);
+  for (const bar of bars) {
+    byTime.set(bar.time, {
+      time: bar.time,
+      open: bar.open,
+      high: bar.high,
+      low: bar.low,
+      close: bar.close,
+      totalBuy: bar.totalBuy,
+      totalSell: bar.totalSell,
+      levels: bar.levels,
+    });
+  }
+  return [...byTime.values()].sort((a, b) => a.time - b.time);
+}
+
+function hsermPredictionsFor(symbol, bars, liveTime) {
+  ensureHsermHistory(symbol);
+  const input = hsermInputBars(symbol, bars);
+  const completed = input.filter((bar) => liveTime == null || bar.time !== liveTime);
+  const last = completed[completed.length - 1];
+  const key = `${symbol}|${chartTfMinutes}|${footprintMarket()}|${selectedExchange}|${completed.length}|${last?.time ?? 0}|${last?.close ?? 0}|${last?.totalBuy ?? 0}|${liveTime ?? 0}|${input.length}`;
+  const cached = hsermChartCache.get(key);
+  if (cached) return cached;
+  let view;
+  try {
+    view = chartCandlePredictions(input, liveTime);
+  } catch (err) {
+    console.warn('HSERM chart predictions failed', err);
+    view = { byTime: {}, nextCall: null, nextFromTime: null };
+  }
+  hsermChartCache.set(key, view);
+  if (hsermChartCache.size > 24) {
+    const oldest = hsermChartCache.keys().next().value;
+    hsermChartCache.delete(oldest);
+  }
+  return view;
+}
+
+function hsermLabel(call, prefix = '') {
+  if (!call) return '';
+  const word = call.predicted === 'UP' ? 'UP' : call.predicted === 'DOWN' ? 'DN' : 'FL';
+  const pct = Math.round((call.predicted === 'UP' ? call.pUp : call.predicted === 'DOWN' ? call.pDown : call.pNeutral) * 100);
+  const mark = call.abstained ? '?' : '';
+  return `${prefix}${word} ${pct}%${mark}`;
+}
+
+function drawHsermPrediction(ctx, call, cx, y, maxW, prefix = '') {
+  if (!call) return null;
+  const text = hsermLabel(call, prefix);
+  const color = call.abstained
+    ? '#94a3b8'
+    : call.predicted === 'UP' ? '#86efac' : call.predicted === 'DOWN' ? '#fca5a5' : '#fbbf24';
+  ctx.save();
+  ctx.font = '800 10px JetBrains Mono, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const width = Math.min(maxW, Math.max(28, ctx.measureText(text).width + 8));
+  ctx.fillStyle = 'rgba(13, 17, 23, 0.82)';
+  ctx.fillRect(cx - width / 2, y - 7, width, 14);
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
+  ctx.strokeText(text, cx, y, maxW);
+  ctx.fillStyle = color;
+  ctx.fillText(text, cx, y, maxW);
+  ctx.restore();
+  const issued = call.time;
+  const actual = call.actual ? `\nthis candle closed ${call.actual}` : '\noutcome still open';
+  return {
+    x0: cx - maxW / 2,
+    x1: cx + maxW / 2,
+    y0: y - 8,
+    y1: y + 8,
+    tip: `${prefix ? 'Next candle' : 'Prediction for this candle'}\n${call.predicted}  UP ${Math.round(call.pUp * 100)}%  DOWN ${Math.round(call.pDown * 100)}%  FLAT ${Math.round(call.pNeutral * 100)}%\nissued at ${issued}${actual}\nmodel ${call.model}${call.abstained ? '\nabstained: unlike recent history' : ''}\nEarlier candles use footprint effort when available.`,
+  };
+}
+
 function drawFootprint(symbol = selectedSymbol) {
   const view = fpViews.get(symbol);
   if (!view?.ctx || !view.canvas) return;
@@ -5597,6 +5739,7 @@ function drawFootprint(symbol = selectedSymbol) {
   const trapByTime = trapMarks(bars, nowBucket);
   const levelByTime = levelMarks(bars, nowBucket);
   const entryByTime = attachLiveFuelContext(symbol, entryMarks(bars, nowBucket, deltaProgress), bars, nowBucket);
+  const hsermView = hsermPredictionsFor(symbol, bars, lastIsLive && endIdx === bars.length ? nowBucket : null);
 
   for (let i = 0; i < visible.length; i++) {
     const bar = visible[i];
@@ -5617,6 +5760,13 @@ function drawFootprint(symbol = selectedSymbol) {
     if (marker) {
       const hit = drawPatternBadge(ctx, marker, cx, topHit?.hasFr ? 72 : 58);
       view.patternHits.push({ ...hit, marker });
+    }
+    const hsermCall = hsermView.byTime[String(bar.time)];
+    const hsermHit = drawHsermPrediction(ctx, hsermCall, cx, 78, barWidth - 2);
+    if (hsermHit) view.microHits.push(hsermHit);
+    if (hsermView.nextFromTime === bar.time && hsermView.nextCall) {
+      const nextHit = drawHsermPrediction(ctx, hsermView.nextCall, cx, 92, barWidth - 2, 'NXT ');
+      if (nextHit) view.microHits.push(nextHit);
     }
     const poc = levels.reduce((best, lv) => (lv.buy + lv.sell > best.vol ? { vol: lv.buy + lv.sell, price: lv.price } : best), { vol: 0, price: 0 });
 
@@ -5798,6 +5948,13 @@ function drawFootprint(symbol = selectedSymbol) {
       }
       const deltaHit = drawDeltaProgressLabels(footCtx, deltaByTime.get(bar.time), cx, footY, barWidth - 2);
       if (deltaHit?.tip) view.footHits.push(deltaHit);
+      const footCall = hsermView.byTime[String(bar.time)];
+      const footHit = drawHsermPrediction(footCtx, footCall, cx, footY + 76, barWidth - 2);
+      if (footHit) view.footHits.push(footHit);
+      if (hsermView.nextFromTime === bar.time && hsermView.nextCall) {
+        const footNext = drawHsermPrediction(footCtx, hsermView.nextCall, cx, footY + 90, barWidth - 2, 'NXT ');
+        if (footNext) view.footHits.push(footNext);
+      }
     }
     const couldnt = couldntByTime.get(bar.time);
     if (couldnt) {

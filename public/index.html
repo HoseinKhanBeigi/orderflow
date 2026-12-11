@@ -192,12 +192,13 @@
       <span class="legend-item fp-withdraw" title="Under each candle: Bid ✕ / Ask ✕ = share of cancelled (pulled) liquidity on that bar">Candle Bid✕ / Ask✕ %</span>
       <span class="legend-item fp-dist">Distribution at highs</span>
       <span class="legend-item fp-hunt">Stop hunt</span>
+      <span class="legend-item fp-hserm" title="HSERM call for this candle, issued at the previous close. NEXT on the latest completed candle is the call for the candle after it.">HSERM ↑↓ prediction</span>
       <span class="legend-item fp-fail">FAIL ↑↓ failed break</span>
       <span class="legend-item fp-rec">REC ↑↓ reclaim</span>
     </div>
   </footer>
 
   <script src="/client.bundle.js?v=size-effort-v1"></script>
-  <script src="/app.js?v=size-effort-v1" type="module"></script>
+  <script src="/app.js?v=hserm-chart-v2" type="module"></script>
 </body>
 </html>

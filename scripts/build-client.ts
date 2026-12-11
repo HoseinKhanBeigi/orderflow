@@ -32,6 +32,18 @@ export async function buildClient(watch = false): Promise<void> {
     },
   };
 
+  // HSERM chart predictions as an ES module that public/app.js imports.
+  const hsermOptions: esbuild.BuildOptions = {
+    absWorkingDir: root,
+    entryPoints: { hserm: join(root, 'src/hserm/browser.ts') },
+    outdir: join(root, 'public'),
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    logLevel: 'warning',
+  };
+
   // STERM research layer as a small ES module that public/app.js imports.
   const stermOptions: esbuild.BuildOptions = {
     absWorkingDir: root,
@@ -49,10 +61,13 @@ export async function buildClient(watch = false): Promise<void> {
     await ctx.watch();
     const stermCtx = await esbuild.context(stermOptions);
     await stermCtx.watch();
+    const hsermCtx = await esbuild.context(hsermOptions);
+    await hsermCtx.watch();
     return;
   }
   await esbuild.build(options);
   await esbuild.build(stermOptions);
+  await esbuild.build(hsermOptions);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
