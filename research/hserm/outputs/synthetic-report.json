@@ -1,0 +1,216 @@
+{
+  "seed": 7,
+  "bars": 520,
+  "lookback": 5,
+  "target": "structural",
+  "models": [
+    {
+      "model": "M0",
+      "scores": {
+        "balancedAccuracy": 0.23454581594116478,
+        "macroF1": 0.18892339544513456,
+        "logLoss": 1.1432254064447092,
+        "brier": 0.7053338530925813,
+        "calibrationError": 0.23548859126381125,
+        "stability": 0.004346257439206961,
+        "flipRate": 0.02040816326530612,
+        "samples": 99,
+        "abstentionRate": 0
+      }
+    },
+    {
+      "model": "M1",
+      "scores": {
+        "balancedAccuracy": 0.5917897272206437,
+        "macroF1": 0.5756136583722791,
+        "logLoss": 0.6756719835525161,
+        "brier": 0.3752709336366507,
+        "calibrationError": 0.15148600430573006,
+        "stability": 0.10947204679951283,
+        "flipRate": 0.25510204081632654,
+        "samples": 99,
+        "abstentionRate": 0
+      }
+    },
+    {
+      "model": "M2",
+      "scores": {
+        "balancedAccuracy": 0.5802612040642137,
+        "macroF1": 0.565107415107415,
+        "logLoss": 1.9240571784064227,
+        "brier": 0.4769028359517483,
+        "calibrationError": 0.12561073004213985,
+        "stability": 0.07035569392591862,
+        "flipRate": 0.1326530612244898,
+        "samples": 99,
+        "abstentionRate": 0
+      }
+    },
+    {
+      "model": "M3",
+      "scores": {
+        "balancedAccuracy": 0.6300817285769407,
+        "macroF1": 0.6221110616218027,
+        "logLoss": 1.1875664749701267,
+        "brier": 0.4089336194680168,
+        "calibrationError": 0.13207740233069473,
+        "stability": 0.10358796071707883,
+        "flipRate": 0.12244897959183673,
+        "samples": 99,
+        "abstentionRate": 0
+      }
+    },
+    {
+      "model": "M4",
+      "scores": {
+        "balancedAccuracy": 0.6129877114829235,
+        "macroF1": 0.6068963228461436,
+        "logLoss": 1.4832990659043501,
+        "brier": 0.3938007163355158,
+        "calibrationError": 0.07756519904430387,
+        "stability": 0.1154198284883199,
+        "flipRate": 0.25510204081632654,
+        "samples": 99,
+        "abstentionRate": 0
+      }
+    },
+    {
+      "model": "M5",
+      "scores": {
+        "balancedAccuracy": 0.6067440691243701,
+        "macroF1": 0.6055975032719219,
+        "logLoss": 1.1449204380894362,
+        "brier": 0.38117494638449323,
+        "calibrationError": 0.0804069142841725,
+        "stability": 0.09034291456855519,
+        "flipRate": 0.2857142857142857,
+        "samples": 99,
+        "abstentionRate": 0
+      }
+    },
+    {
+      "model": "M6",
+      "scores": {
+        "balancedAccuracy": 0.5462017842318799,
+        "macroF1": 0.5415070242656449,
+        "logLoss": 0.6468768642946138,
+        "brier": 0.36957155215238796,
+        "calibrationError": 0.08909476060597081,
+        "stability": 0.06944549693690272,
+        "flipRate": 0.3163265306122449,
+        "samples": 99,
+        "abstentionRate": 0.010101010101010102
+      }
+    },
+    {
+      "model": "M7",
+      "scores": {
+        "balancedAccuracy": 0.4877056368164439,
+        "macroF1": 0.47797979797979795,
+        "logLoss": 3.993249889034511,
+        "brier": 0.6144276738279921,
+        "calibrationError": 0.3095302735851778,
+        "stability": 0.19354249772966708,
+        "flipRate": 0.24489795918367346,
+        "samples": 99,
+        "abstentionRate": 0
+      }
+    },
+    {
+      "model": "M8",
+      "scores": {
+        "balancedAccuracy": 0.41932956844037556,
+        "macroF1": 0.40321822879962416,
+        "logLoss": 1.0958853149356793,
+        "brier": 0.5198174460598791,
+        "calibrationError": 0.10648464219540701,
+        "stability": 0.12861768018261258,
+        "flipRate": 0.3163265306122449,
+        "samples": 99,
+        "abstentionRate": 0
+      }
+    },
+    {
+      "model": "M9",
+      "scores": {
+        "balancedAccuracy": 0.6208682638231202,
+        "macroF1": 0.6193512292803073,
+        "logLoss": 0.6040410300308615,
+        "brier": 0.346697851458445,
+        "calibrationError": 0.055256302330163834,
+        "stability": 0.08396647142877238,
+        "flipRate": 0.23469387755102042,
+        "samples": 99,
+        "abstentionRate": 0
+      }
+    }
+  ],
+  "comparisons": [
+    {
+      "baseline": "M4",
+      "candidate": "M5",
+      "statistic": 1.1363636363636365,
+      "pValue": 0.2864220903520813
+    },
+    {
+      "baseline": "M4",
+      "candidate": "M6",
+      "statistic": 3.0625,
+      "pValue": 0.08011822995856066
+    },
+    {
+      "baseline": "M4",
+      "candidate": "M7",
+      "statistic": 6.260869565217392,
+      "pValue": 0.012343390820026112
+    },
+    {
+      "baseline": "M4",
+      "candidate": "M8",
+      "statistic": 13.793103448275861,
+      "pValue": 0.00020414307817029353
+    },
+    {
+      "baseline": "M4",
+      "candidate": "M9",
+      "statistic": 0.0625,
+      "pValue": 0.8025874586317726
+    }
+  ],
+  "regimes": {
+    "high-vol": {
+      "balancedAccuracy": 0.6410934744268078,
+      "macroF1": 0.6387445690152828,
+      "logLoss": 0.4514904939031756,
+      "brier": 0.24614345259941606,
+      "calibrationError": 0.09140779115110943,
+      "stability": 0.1236014705241222,
+      "flipRate": 0.18867924528301888,
+      "samples": 54,
+      "abstentionRate": 0
+    },
+    "low-vol": {
+      "balancedAccuracy": 0.5675505050505051,
+      "macroF1": 0.5635596082404594,
+      "logLoss": 2.72146935230576,
+      "brier": 0.5709894328188347,
+      "calibrationError": 0.16117461808890238,
+      "stability": 0.13956124670472103,
+      "flipRate": 0.2727272727272727,
+      "samples": 45,
+      "abstentionRate": 0
+    },
+    "unknown": {
+      "balancedAccuracy": 0,
+      "macroF1": 0,
+      "logLoss": 0,
+      "brier": 0,
+      "calibrationError": 0,
+      "stability": 0,
+      "flipRate": 0,
+      "samples": 0,
+      "abstentionRate": 0
+    }
+  },
+  "note": "Synthetic generator results only. No historical footprint sample was evaluated. These numbers are not evidence of market predictability."
+}
