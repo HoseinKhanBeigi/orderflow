@@ -1304,6 +1304,7 @@ body {
 .legend-item.fp-hunt { color: #e879f9; border-color: rgba(232, 121, 249, 0.35); background: rgba(232, 121, 249, 0.08); }
 .legend-item.fp-fail { color: #f59e0b; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); }
 .legend-item.fp-rec { color: #22c55e; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.08); }
+.legend-item.fp-cers { color: #22d3ee; border-color: rgba(34, 211, 238, 0.35); background: rgba(34, 211, 238, 0.08); }
 
 .level-events-ctrl {
   position: relative;
