@@ -1418,8 +1418,11 @@ let fpHistoryReq = 0;
 let fpHistoryEnabled = false;
 const fpHistoryLiveFrom = {};
 let fpRetentionDays = 30;
-/** Closed candles to keep on screen. A little past 10 days so the oldest bar is still inside the window. */
-const CANDLE_HISTORY_DAYS = 11;
+/**
+ * Closed candles to keep on screen / seed from klines.
+ * One exchange kline page is ~1500 bars (~5 days on 5m), so we page for longer windows.
+ */
+const CANDLE_HISTORY_DAYS = 30;
 
 function candleCountForDays(tfMinutes, days = CANDLE_HISTORY_DAYS) {
   const tf = Math.max(1, Number(tfMinutes) || 1);
@@ -2048,7 +2051,7 @@ async function loadFootprintHistory() {
         symbol: coin.symbol,
         exchange,
         tf: String(tf),
-        limit: String(Math.min(5000, candleCountForDays(tf, Math.min(fpRetentionDays || CANDLE_HISTORY_DAYS, CANDLE_HISTORY_DAYS)))),
+        limit: String(Math.min(20_000, candleCountForDays(tf, Math.min(fpRetentionDays || CANDLE_HISTORY_DAYS, CANDLE_HISTORY_DAYS)))),
         days: String(Math.min(fpRetentionDays || CANDLE_HISTORY_DAYS, CANDLE_HISTORY_DAYS)),
         market,
       });
@@ -2099,10 +2102,11 @@ async function seedFromKlines() {
     return;
   }
   const req = ++fpKlineReq;
-  // Postgres history wins when it already covers the window. Otherwise klines fill at least 10 days.
+  // Postgres history wins when it already covers the window. Otherwise klines fill the chart window.
+  const minSeedDays = Math.max(5, CANDLE_HISTORY_DAYS - 2);
   const coins = selectedFootprintCoins().filter((coin) => {
     const hist = getFpHistory(coin.symbol, tf, selectedExchange);
-    return historySpanDays(hist) < 10;
+    return historySpanDays(hist) < minSeedDays;
   });
   if (!coins.length) {
     scheduleDraw();
@@ -2113,7 +2117,7 @@ async function seedFromKlines() {
     if (req !== fpKlineReq || tf !== chartTfMinutes || klineExchange() !== exchange) return;
     try {
       const sourceTf = tf === 45 ? 15 : tf;
-      const limit = Math.min(8000, candleCountForDays(sourceTf));
+      const limit = Math.min(20_000, candleCountForDays(sourceTf));
       const res = await fetch(
         `/api/klines?symbol=${encodeURIComponent(coin.symbol)}&interval=${fpKlineInterval(tf)}&exchange=${encodeURIComponent(exchange)}&market=${encodeURIComponent(market)}&limit=${limit}`,
       );
