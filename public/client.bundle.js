@@ -16736,7 +16736,7 @@ var process = globalThis.process || { env: {} };
   var BATTLE_CLOSE_WIN = 0.55;
   var BATTLE_EVEN_GAP_PCT = 6;
   var ENTRY_DETAIL = {
-    1: "E/R HIGH, R/E LOW \u2014 weak support then normal resistance sells; the mirror buys"
+    1: "buy/sell setup disabled"
   };
   function barBattleVerdict(bar) {
     const buy = Math.max(0, bar.totalBuy ?? 0);
@@ -16937,16 +16937,7 @@ var process = globalThis.process || { env: {} };
     if (cur.prog != null && cur.prog >= ENTRY_REAL_PROG) return false;
     return closeCouldnt(cur, prev, side2);
   }
-  function isBook(row, kind, grade) {
-    if (!row) return false;
-    const book = bookRead(row);
-    return book?.kind === kind && book.grade === grade;
-  }
-  function decideEntry(cur, prev, _priors, _prevSignal) {
-    if (!cur || !prev) return null;
-    if (cur.effortResponse !== "HIGH" || cur.responseEffort !== "LOW") return null;
-    if (isBook(prev, "SUPPORT", "WEAK") && isBook(cur, "RESISTANCE", "NORM")) return { side: "sell", state: 1 };
-    if (isBook(prev, "RESISTANCE", "WEAK") && isBook(cur, "SUPPORT", "NORM")) return { side: "buy", state: 1 };
+  function decideEntry(_cur, _prev, _priors, _prevSignal) {
     return null;
   }
   function lower(s) {

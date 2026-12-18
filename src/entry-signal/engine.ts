@@ -1,9 +1,5 @@
 /**
- * Candle entry script: one setup from E/R HIGH + R/E LOW.
- *
- * E/R HIGH and R/E LOW mean the candle's effort was inefficient (lots of delta,
- * little progress). A sell is weak support, then normal resistance.
- * A buy is the mirror: weak resistance, then normal support.
+ * Candle entry script: buy/sell setup marks are disabled.
  *
  * Inputs are closed footprint bars and the delta-progress rows for the same bars.
  * Nothing here reads a later candle than the one being marked.
@@ -33,7 +29,7 @@ export type EntryState = 1;
 export type EntrySide = 'buy' | 'sell';
 
 export const ENTRY_DETAIL: Record<EntryState, string> = {
-  1: 'E/R HIGH, R/E LOW — weak support then normal resistance sells; the mirror buys',
+  1: 'buy/sell setup disabled',
 };
 
 export interface EntryBar {
@@ -914,21 +910,13 @@ function isBook(row: EntryRead | null, kind: BookMark['kind'], grade: BookGrade)
   return book?.kind === kind && book.grade === grade;
 }
 
-/**
- * One setup: E/R HIGH and R/E LOW on this candle, after the opposite weak grade.
- * Weak support then normal resistance is the sell.
- * Weak resistance then normal support is the buy.
- */
+/** Buy/sell entry setup is off — no B1/S1 marks. */
 export function decideEntry(
-  cur: EntryRead | null,
-  prev: EntryRead | null,
+  _cur: EntryRead | null,
+  _prev: EntryRead | null,
   _priors: EntryRead[],
   _prevSignal: { side: EntrySide } | null,
 ): EntrySignal | null {
-  if (!cur || !prev) return null;
-  if (cur.effortResponse !== 'HIGH' || cur.responseEffort !== 'LOW') return null;
-  if (isBook(prev, 'SUPPORT', 'WEAK') && isBook(cur, 'RESISTANCE', 'NORM')) return { side: 'sell', state: 1 };
-  if (isBook(prev, 'RESISTANCE', 'WEAK') && isBook(cur, 'SUPPORT', 'NORM')) return { side: 'buy', state: 1 };
   return null;
 }
 
