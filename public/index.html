@@ -114,13 +114,6 @@
                 <option value="ABSORB">Absorb</option>
               </select>
             </label>
-            <label class="chart-symbol-picker" for="fp-cers-select" title="Candle Effort–Response Spine: local effort vs close-position response at each footprint level">
-              CERS
-              <select id="fp-cers-select" aria-label="CERS spine overlay">
-                <option value="OFF">Off</option>
-                <option value="SPINE">Spine</option>
-              </select>
-            </label>
             <label class="chart-symbol-picker" for="fp-flow-lookback-select" title="How many candles to use for Seller/Buyer abs and Support/Resist con %">
               Abs/Cons
               <select id="fp-flow-lookback-select" aria-label="Absorption and consumption lookback candles">
@@ -201,11 +194,10 @@
       <span class="legend-item fp-hunt">Stop hunt</span>
       <span class="legend-item fp-fail">FAIL ↑↓ failed break</span>
       <span class="legend-item fp-rec">REC ↑↓ reclaim</span>
-      <span class="legend-item fp-cers" title="CERS: left/right = sell/buy effort (−1…+1), node size = volume, cyan = agree with close proxy, orange = disagree, blue = close">CERS spine · cyan agree · orange against</span>
     </div>
   </footer>
 
   <script src="/client.bundle.js?v=pull-merge-v1"></script>
-  <script src="/app.js?v=pull-merge-v1" type="module"></script>
+  <script src="/app.js?v=chart-v1" type="module"></script>
 </body>
 </html>

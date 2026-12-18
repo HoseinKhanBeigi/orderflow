@@ -1,10 +1,4 @@
 import { StermEngine, transitionForecasts, spatialRatio, MEM } from './sterm.js?v=sterm-v1';
-import {
-  CersEngine,
-  agreementColor,
-  cersLevelTip,
-  cersSpineTip,
-} from './cers.js?v=cers-v2';
 const _noopEl = {
   textContent: '',
   innerHTML: '',
@@ -1360,23 +1354,6 @@ function applyStermMode(mode = fpStermMode) {
   scheduleDraw();
 }
 
-// CERS spine overlay (src/footprint/cers.ts → public/cers.js).
-const FP_CERS_KEY = 'fpCersMode';
-const FP_CERS_MODES = ['OFF', 'SPINE'];
-let fpCersMode = (() => {
-  const v = localStorage.getItem(FP_CERS_KEY);
-  return FP_CERS_MODES.includes(v) ? v : 'OFF';
-})();
-const cersEngines = new Map();
-
-function applyCersMode(mode = fpCersMode) {
-  fpCersMode = FP_CERS_MODES.includes(mode) ? mode : 'OFF';
-  localStorage.setItem(FP_CERS_KEY, fpCersMode);
-  const select = document.getElementById('fp-cers-select');
-  if (select && select.value !== fpCersMode) select.value = fpCersMode;
-  scheduleDraw();
-}
-
 let fpColsPerRow = readFpCols();
 let fpFlowLookback = readFpFlowLookback();
 
@@ -1628,8 +1605,7 @@ function fpLayout(cssWidth) {
   const leftPad = 8;
   const priceAxisWidth = 70;
   const candleW = 6;
-  // Extra cell width when CERS spine needs a dedicated BID | SPINE | ASK corridor.
-  const cellW = fpCersMode === 'SPINE' ? 108 : 88;
+  const cellW = 88;
   const gap = 6;
   // Resting book ladder sits between the newest bar and the price axis. It is
   // dropped on narrow charts so the footprint itself always keeps its columns.
@@ -1916,10 +1892,6 @@ function initChart() {
       applyStermMode(e.target.value);
     });
     applyStermMode();
-    document.getElementById('fp-cers-select')?.addEventListener('change', (e) => {
-      applyCersMode(e.target.value);
-    });
-    applyCersMode();
     document.getElementById('fp-cols-select')?.addEventListener('change', (e) => {
       applyFpCols(e.target.value);
     });
@@ -4395,13 +4367,6 @@ function showPatternTip(symbol, event) {
     tip.classList.add('hidden');
     return;
   }
-  const cersHit = (view.cersHits ?? []).find((h) => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
-  if (cersHit?.tip) {
-    tip.classList.remove('hidden');
-    tip.innerHTML = `<pre style="margin:0;white-space:pre-wrap;font:11px JetBrains Mono,monospace">${escapeHtml(cersHit.tip)}</pre>`;
-    placePatternTip(tip, event);
-    return;
-  }
   const hit = (view.patternHits ?? []).find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h);
   if (!hit?.marker) {
     const stHit = (view.stermHits ?? []).find((h) => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
@@ -5294,175 +5259,6 @@ function syncFootPane(view, open) {
   return true;
 }
 
-/* ─────────────── CERS spine overlay (deterministic effort–response geometry) ─────────────── */
-
-/** Dedicated center lane between bid and ask boxes. Horizontal effort scale is always −1…+1. */
-function cersLaneLayout(cellX, cellW) {
-  // Prefer a wide readable corridor; bid/ask keep the remaining sides.
-  const spineLane = Math.round(Math.min(44, Math.max(32, cellW * 0.42)));
-  const sideW = (cellW - spineLane) / 2;
-  const spineLeft = cellX + sideW;
-  const mid = spineLeft + spineLane / 2;
-  const maxDisplacement = Math.max(10, spineLane / 2 - 4);
-  return { spineLane, sideW, spineLeft, mid, maxDisplacement };
-}
-
-function runCers(symbol, bars, nowBucket, lastIsLive) {
-  if (fpCersMode === 'OFF' || !bars.length) return null;
-  const key = `${symbol}|${chartTfMinutes}|${selectedExchange}|${footprintMarket()}`;
-  let eng = cersEngines.get(key);
-  if (!eng) {
-    eng = new CersEngine();
-    cersEngines.set(key, eng);
-  }
-  const provisionalLast = lastIsLive && bars[bars.length - 1]?.time === nowBucket;
-  const rows = eng.compute(bars, { lastIsLive: provisionalLast });
-  return { rows, mode: fpCersMode };
-}
-
-function cersAgreementFill(kind, incomplete) {
-  const alpha = incomplete ? 0.58 : 0.98;
-  if (kind === 'agree') return `rgba(34, 211, 238, ${alpha})`; // cyan — agreement
-  if (kind === 'disagree') return `rgba(251, 146, 60, ${alpha})`; // orange — disagreement
-  return `rgba(148, 163, 184, ${alpha})`; // gray — neutral
-}
-
-function drawCersSpine(ctx, view, annotated, {
-  cellX, cellW, yForPrice, topPad, chartH, maxVolume, rowH,
-}) {
-  if (!annotated?.spine?.levels?.length) return;
-  const spine = annotated.spine;
-  const { spineLeft, mid, maxDisplacement, spineLane } = cersLaneLayout(cellX, cellW);
-  const vols = spine.levels.map((lv) => lv.volume);
-  const peak = Math.max(maxVolume || 0, ...vols, 1);
-  const points = [];
-
-  for (const lv of spine.levels) {
-    const y = yForPrice(lv.price);
-    if (y < topPad - 2 || y > topPad + chartH + 2) continue;
-    // Effort ∈ [-1,1] → fixed horizontal scale across all candles (no per-candle renormalization).
-    const x = mid + lv.effort * maxDisplacement;
-    const volR = 3.2 + 6.4 * Math.sqrt(lv.volume / peak);
-    // Keep nodes readable even when the price scale compresses row height.
-    const radius = Math.max(4.5, Math.min(10, Math.max(volR, (rowH || 8) * 0.42)));
-    const kind = agreementColor(lv.agreement);
-    points.push({ x, y, radius, kind, lv });
-  }
-  if (!points.length) return;
-
-  const yLo = Math.min(...points.map((p) => p.y));
-  const yHi = Math.max(...points.map((p) => p.y));
-  const axisPad = Math.max(6, (rowH || 8) * 0.45);
-  const axisTop = Math.max(topPad, yLo - axisPad);
-  const axisBot = Math.min(topPad + chartH, yHi + axisPad);
-
-  ctx.save();
-  ctx.globalAlpha = spine.incomplete ? 0.75 : 1;
-
-  // Spine corridor background (only over observed footprint range).
-  ctx.fillStyle = spine.incomplete ? 'rgba(2, 6, 23, 0.45)' : 'rgba(2, 6, 23, 0.72)';
-  ctx.fillRect(spineLeft, axisTop, spineLane, Math.max(2, axisBot - axisTop));
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(spineLeft + 0.5, axisTop + 0.5, spineLane - 1, Math.max(1, axisBot - axisTop - 1));
-
-  // Zero-effort axis only within observed levels — not full chart height.
-  ctx.strokeStyle = spine.incomplete ? 'rgba(148, 163, 184, 0.4)' : 'rgba(226, 232, 240, 0.55)';
-  ctx.lineWidth = 1.25;
-  ctx.setLineDash(spine.incomplete ? [3, 3] : []);
-  ctx.beginPath();
-  ctx.moveTo(mid, axisTop);
-  ctx.lineTo(mid, axisBot);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Effort stems: horizontal displacement from the zero axis to each node.
-  for (const p of points) {
-    ctx.beginPath();
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
-    ctx.lineWidth = 1.25;
-    ctx.moveTo(mid, p.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
-  }
-
-  // Yellow effort structure polyline (skip artificial curves for single node).
-  if (points.length > 1) {
-    ctx.beginPath();
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.lineWidth = spine.incomplete ? 2 : 2.6;
-    ctx.strokeStyle = spine.incomplete ? 'rgba(250, 204, 21, 0.6)' : 'rgba(250, 204, 21, 0.95)';
-    ctx.moveTo(points[0].x, points[0].y);
-    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
-    ctx.stroke();
-  }
-
-  for (const p of points) {
-    ctx.beginPath();
-    ctx.fillStyle = cersAgreementFill(p.kind, spine.incomplete);
-    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.95)';
-    ctx.lineWidth = 1.35;
-    ctx.stroke();
-    view.cersHits.push({
-      x0: p.x - p.radius - 2,
-      x1: p.x + p.radius + 2,
-      y0: p.y - p.radius - 2,
-      y1: p.y + p.radius + 2,
-      tip: cersLevelTip(p.lv, spine),
-    });
-  }
-
-  // Blue close marker across the spine lane only.
-  const closeY = yForPrice(spine.close);
-  if (closeY >= topPad && closeY <= topPad + chartH) {
-    ctx.strokeStyle = spine.incomplete ? 'rgba(96, 165, 250, 0.8)' : 'rgba(59, 130, 246, 1)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(spineLeft + 1, closeY);
-    ctx.lineTo(spineLeft + spineLane - 1, closeY);
-    ctx.stroke();
-  }
-
-  // Compact interpretation under observed range.
-  const labels = spine.labels;
-  if (labels) {
-    const labelY0 = Math.min(topPad + chartH - 4, axisBot + 12);
-    const rows = [
-      { key: 'E', val: labels.effort, color: labels.effort === 'BUY' ? '#67e8f9' : labels.effort === 'SELL' ? '#fdba74' : '#94a3b8' },
-      { key: 'R', val: labels.response, color: labels.response === 'WITH' ? '#67e8f9' : labels.response === 'AGAINST' ? '#fdba74' : '#94a3b8' },
-      { key: 'L', val: labels.location, color: '#e2e8f0' },
-    ];
-    const boxH = rows.length * 11 + 4;
-    const boxW = Math.min(cellW - 4, Math.max(spineLane + 8, 52));
-    const boxX = mid - boxW / 2;
-    const boxY = labelY0 - 7;
-    if (boxY + boxH < topPad + chartH + 8) {
-      ctx.globalAlpha = spine.incomplete ? 0.5 : 0.88;
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
-      ctx.fillRect(boxX, boxY, boxW, boxH);
-      ctx.font = '700 9px JetBrains Mono, monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      for (let i = 0; i < rows.length; i++) {
-        ctx.fillStyle = rows[i].color;
-        ctx.fillText(`${rows[i].key} ${rows[i].val}`, mid, labelY0 + i * 11, boxW - 4);
-      }
-    }
-  }
-
-  view.cersHits.push({
-    x0: spineLeft,
-    x1: spineLeft + spineLane,
-    y0: axisTop,
-    y1: Math.min(topPad + chartH, axisBot + 34),
-    tip: cersSpineTip(spine, annotated.evolution),
-  });
-  ctx.restore();
-}
-
 /* ─────────────── STERM overlay (research; not a validated signal) ─────────────── */
 
 function stermStateOf(ann) {
@@ -5755,7 +5551,6 @@ function drawFootprint(symbol = selectedSymbol) {
   view.microHits = [];
   view.footHits = [];
   view.levelEventHits = [];
-  view.cersHits = [];
   const footCtx = view.footCtx;
   const timeCtx = view.timeCtx;
   const footY = 8;
@@ -5797,8 +5592,6 @@ function drawFootprint(symbol = selectedSymbol) {
   });
   const stermRun = runSterm(symbol, bars, bucket, microByTime, nowBucket);
   view.stermHits = [];
-  const cersRun = runCers(symbol, bars, nowBucket, lastIsLive && endIdx === bars.length);
-  const cersByTime = new Map((cersRun?.rows ?? []).map((row, idx) => [bars[idx]?.time, row]));
   const lie = runLevelEvents(symbol, bars, {
     lastIsLive: lastIsLive && endIdx === bars.length,
   });
@@ -5851,23 +5644,16 @@ function drawFootprint(symbol = selectedSymbol) {
     ctx.fillStyle = up ? '#22c55e' : '#ef4444';
     ctx.fillRect(x + 1, bodyTop, candleW - 2, Math.max(2, bodyBot - bodyTop));
 
-    const cersOn = fpCersMode === 'SPINE';
-    const lane = cersOn ? cersLaneLayout(cellX, cellW) : null;
-    // Without CERS: classic center divider. With CERS: divider is drawn only inside the
-    // observed spine range by drawCersSpine (no full-height decorative axis).
-    if (!cersOn) {
-      ctx.strokeStyle = '#2a3342';
-      ctx.beginPath();
-      ctx.moveTo(cellX + half, topPad);
-      ctx.lineTo(cellX + half, topPad + chartH);
-      ctx.stroke();
-    }
+    ctx.strokeStyle = '#2a3342';
+    ctx.beginPath();
+    ctx.moveTo(cellX + half, topPad);
+    ctx.lineTo(cellX + half, topPad + chartH);
+    ctx.stroke();
 
     const rh = Math.max(1, rowH - 1);
-    // BID | EFFORT SPINE | ASK when CERS is on; otherwise classic half/half.
-    const sellBox = cersOn ? Math.max(8, lane.sideW - 2) : half - 2;
-    const buyBox = cersOn ? Math.max(8, lane.sideW - 2) : cellW - half - 2;
-    const buyX = cersOn ? lane.spineLeft + lane.spineLane + 1 : cellX + half + 1;
+    const sellBox = half - 2;
+    const buyBox = cellW - half - 2;
+    const buyX = cellX + half + 1;
     const barWin = fpBarWinner(bar);
     const engineAbs =
       lastSummary?.windows?.[selectedTf]?.absorption?.type ??
@@ -5927,12 +5713,7 @@ function drawFootprint(symbol = selectedSymbol) {
       if (poc.vol > 0 && lv.price === poc.price) {
         ctx.strokeStyle = '#fbbf24';
         ctx.lineWidth = 1;
-        if (cersOn) {
-          ctx.strokeRect(cellX + 1, y - rh / 2 + 0.5, sellBox - 0.5, rh - 1);
-          ctx.strokeRect(buyX, y - rh / 2 + 0.5, buyBox - 0.5, rh - 1);
-        } else {
-          ctx.strokeRect(cellX + 1, y - rh / 2 + 0.5, cellW - 2, rh - 1);
-        }
+        ctx.strokeRect(cellX + 1, y - rh / 2 + 0.5, cellW - 2, rh - 1);
       }
       if (lv.sell > 0) {
         drawFpCellText(ctx, fmtVolShort(lv.sell), cellX + 1, y, sellBox, rh, 'right', '#fff1f2');
@@ -5949,22 +5730,8 @@ function drawFootprint(symbol = selectedSymbol) {
     }
 
     // Live bar: resting liquidity, replenishment, cancellation (withdraw), absorption
-    // Draw before CERS so the effort spine stays the topmost mathematical overlay.
     if (i === visible.length - 1 && pan < 0.15) {
       drawLiveLiquidityMarks(ctx, { cellX, cellW, yForPrice, rh, topPad, chartH });
-    }
-
-    const cersAnn = cersByTime.get(bar.time);
-    if (cersAnn) {
-      drawCersSpine(ctx, view, cersAnn, {
-        cellX,
-        cellW,
-        yForPrice,
-        topPad,
-        chartH,
-        maxVolume: maxSide * 2,
-        rowH: rh,
-      });
     }
 
     if (footCtx) {
