@@ -284,7 +284,7 @@ const server = createServer(async (req, res) => {
       const interval = u.searchParams.get('interval') ?? '1m';
       const exchange = parseExchangeParam(u.searchParams.get('exchange'));
       const rawLimit = Number(u.searchParams.get('limit') ?? 300);
-      const limit = Number.isFinite(rawLimit) ? Math.min(8000, Math.max(1, Math.floor(rawLimit))) : 300;
+      const limit = Number.isFinite(rawLimit) ? Math.min(20_000, Math.max(1, Math.floor(rawLimit))) : 300;
       const market = parseMarketParam(u.searchParams.get('market'));
       try {
         json(res, await fetchKlinesPaged(exchange, symbol, interval, limit, market));
@@ -894,10 +894,12 @@ async function fetchKlinesPaged(
   if (limit <= pageSize) {
     return fetchVenueKlines(exchange, symbol, interval, market, limit);
   }
+  // Enough pages for ~30d of 5m (≈8640 bars) and headroom for denser requests.
+  const maxPages = Math.min(24, Math.ceil(limit / pageSize) + 2);
   const chunks: Array<Array<[number, string, string, string, string, string]>> = [];
   let endTime: number | undefined;
   let remaining = limit;
-  for (let i = 0; i < 6 && remaining > 0; i++) {
+  for (let i = 0; i < maxPages && remaining > 0; i++) {
     const n = Math.min(pageSize, remaining);
     const rows = await fetchVenueKlines(exchange, symbol, interval, market, n, endTime);
     const first = rows[0];

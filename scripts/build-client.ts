@@ -32,10 +32,10 @@ export async function buildClient(watch = false): Promise<void> {
     },
   };
 
-  // HSERM chart predictions as an ES module that public/app.js imports.
-  const hsermOptions: esbuild.BuildOptions = {
+  // STERM research layer as a small ES module that public/app.js imports.
+  const stermOptions: esbuild.BuildOptions = {
     absWorkingDir: root,
-    entryPoints: { hserm: join(root, 'src/hserm/browser.ts') },
+    entryPoints: { sterm: join(root, 'src/footprint/sterm.ts') },
     outdir: join(root, 'public'),
     bundle: true,
     format: 'esm',
@@ -44,10 +44,10 @@ export async function buildClient(watch = false): Promise<void> {
     logLevel: 'warning',
   };
 
-  // STERM research layer as a small ES module that public/app.js imports.
-  const stermOptions: esbuild.BuildOptions = {
+  // CERS spine overlay for the footprint chart.
+  const cersOptions: esbuild.BuildOptions = {
     absWorkingDir: root,
-    entryPoints: { sterm: join(root, 'src/footprint/sterm.ts') },
+    entryPoints: { cers: join(root, 'src/footprint/cers.ts') },
     outdir: join(root, 'public'),
     bundle: true,
     format: 'esm',
@@ -61,13 +61,13 @@ export async function buildClient(watch = false): Promise<void> {
     await ctx.watch();
     const stermCtx = await esbuild.context(stermOptions);
     await stermCtx.watch();
-    const hsermCtx = await esbuild.context(hsermOptions);
-    await hsermCtx.watch();
+    const cersCtx = await esbuild.context(cersOptions);
+    await cersCtx.watch();
     return;
   }
   await esbuild.build(options);
   await esbuild.build(stermOptions);
-  await esbuild.build(hsermOptions);
+  await esbuild.build(cersOptions);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
