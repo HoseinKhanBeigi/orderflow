@@ -2576,6 +2576,16 @@ function couldntMarks(bars, liveTime) {
   return impl(bars, liveTime, rows);
 }
 
+/** S = downtrend sell effort failed. B = uptrend buy effort failed. Closed candles only. */
+function trendCantFollowMarks(bars, liveTime, progress) {
+  const impl = window.OrderFlowClient?.trendCantFollowMarks;
+  if (!impl || !bars?.length) return new Map();
+  const lastIsLive = bars[bars.length - 1]?.time === liveTime;
+  const rows = progress ?? annotateDeltaProgress(bars, { lastIsLive });
+  const marks = impl(bars, { lastIsLive, progress: rows });
+  return new Map((marks ?? []).map((mark) => [mark.time, mark]));
+}
+
 /** S TRAP / B TRAP from the same six-candle trend. A sweep without that trend stays unlabeled. */
 function trapMarks(bars, liveTime) {
   const impl = window.OrderFlowClient?.trapMarks;
@@ -5597,6 +5607,7 @@ function drawFootprint(symbol = selectedSymbol) {
   });
   const frByTime = buildFrByConfirmTime(lie);
   const couldntByTime = couldntMarks(bars, nowBucket);
+  const effortFailByTime = trendCantFollowMarks(bars, nowBucket, deltaProgress);
   const bookByTime = bookMarks(bars, nowBucket);
   const trapByTime = trapMarks(bars, nowBucket);
   const levelByTime = levelMarks(bars, nowBucket);
@@ -5810,9 +5821,15 @@ function drawFootprint(symbol = selectedSymbol) {
       const couldntHit = drawCouldntLabel(ctx, couldnt, cx, y, barWidth - 4);
       if (couldntHit) view.microHits.push(couldntHit);
     }
+    const effortFail = effortFailByTime.get(bar.time);
+    if (effortFail) {
+      const y = Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (couldnt ? 34 : 14)));
+      const effortHit = drawCouldntLabel(ctx, effortFail, cx, y, barWidth - 4);
+      if (effortHit) view.microHits.push(effortHit);
+    }
     const entry = entryByTime.get(bar.time);
     if (entry) {
-      const y = Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (couldnt ? 34 : 16)));
+      const y = Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (effortFail ? 52 : couldnt ? 34 : 16)));
       const entryHit = drawCouldntLabel(ctx, entry, cx, y, barWidth - 4);
       if (entryHit) view.microHits.push(entryHit);
     }
@@ -5822,7 +5839,7 @@ function drawFootprint(symbol = selectedSymbol) {
       const atLow = levelMark.kind === 'FLOOR' || levelMark.kind === 'FAIL_DOWN';
       const y = atLow
         ? Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.low) + (levelStory ? 34 : 16)))
-        : Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (entry ? 52 : couldnt ? 34 : 16)));
+        : Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (entry ? 70 : effortFail ? 52 : couldnt ? 34 : 16)));
       const levelHit = drawCouldntLabel(ctx, levelMark, cx, y, barWidth - 4);
       if (levelHit) view.microHits.push(levelHit);
     }

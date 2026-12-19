@@ -33,6 +33,7 @@ import {
 } from '../level-interaction/index.js';
 import { DEFAULT_IMBALANCE_RATIO, SpotFlowEngine } from '../spot/index.js';
 import { ENTRY_DETAIL, ENTRY_PRIOR_BARS, bookMarks, couldntMarks, entryMarks, levelMarks, trapMarks } from '../entry-signal/index.js';
+import { trendCantFollowMarks } from '../effort-fail/index.js';
 
 const WATCHLIST_KEY = 'orderflow.activeWatchlist';
 const FOOTPRINT_PUSH_MS = 250;
@@ -463,6 +464,7 @@ declare global {
       catalog: typeof FULL_WATCHLIST_CATALOG;
       entryMarks: typeof entryMarks;
       couldntMarks: typeof couldntMarks;
+      trendCantFollowMarks: typeof trendCantFollowMarks;
       bookMarks: typeof bookMarks;
       trapMarks: typeof trapMarks;
       levelMarks: typeof levelMarks;
@@ -489,6 +491,7 @@ globalThis.window.OrderFlowClient = {
   catalog: FULL_WATCHLIST_CATALOG,
   entryMarks,
   couldntMarks,
+  trendCantFollowMarks,
   bookMarks,
   trapMarks,
   levelMarks,

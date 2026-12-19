@@ -1840,20 +1840,20 @@ var process = globalThis.process || { env: {} };
     }
     relativeSize(quoteValue) {
       const { minStdDevQuote } = this.config.relative;
-      const percentileRank = this.distribution.percentileRank(quoteValue);
+      const percentileRank2 = this.distribution.percentileRank(quoteValue);
       return {
         quoteValue,
         vsMedian: this.distribution.ratioToMedian(quoteValue),
         zScore: this.distribution.zScore(quoteValue, minStdDevQuote),
-        percentileRank,
-        classification: this.classifyPercentile(percentileRank)
+        percentileRank: percentileRank2,
+        classification: this.classifyPercentile(percentileRank2)
       };
     }
-    classifyPercentile(percentileRank) {
+    classifyPercentile(percentileRank2) {
       const { largePercentile, veryLargePercentile, extremePercentile } = this.config.relative;
-      if (percentileRank >= extremePercentile) return "EXTREME";
-      if (percentileRank >= veryLargePercentile) return "VERY_LARGE";
-      if (percentileRank >= largePercentile) return "LARGE";
+      if (percentileRank2 >= extremePercentile) return "EXTREME";
+      if (percentileRank2 >= veryLargePercentile) return "VERY_LARGE";
+      if (percentileRank2 >= largePercentile) return "LARGE";
       return "NORMAL";
     }
     absoluteTier(quoteValue) {
@@ -13847,7 +13847,7 @@ var process = globalThis.process || { env: {} };
       if (metrics.bidSurvival != null || metrics.askSurvival != null) return "PARTIAL_DATA";
       return "NO_DATA";
     }
-    const known2 = [
+    const known3 = [
       metrics.bidConsumption,
       metrics.askConsumption,
       metrics.bidWithdrawal,
@@ -13855,7 +13855,7 @@ var process = globalThis.process || { env: {} };
       metrics.bidReplenishment,
       metrics.askReplenishment
     ].filter((v) => v != null).length;
-    if (known2 < 4) return "PARTIAL_DATA";
+    if (known3 < 4) return "PARTIAL_DATA";
     if (metrics.dataQualityScore != null && metrics.dataQualityScore < 50) return "LOW_CONFIDENCE";
     return "OK";
   }
@@ -15076,6 +15076,10 @@ var process = globalThis.process || { env: {} };
       sell: Number.isFinite(sell) && sell > 0 ? sell : 0
     };
   }
+  function candleDelta(bar) {
+    const { buy, sell } = aggressiveVolumes(bar);
+    return buy - sell;
+  }
   function displacementDirection(bps2, neutralBps = 1) {
     if (!Number.isFinite(bps2)) return "NEUTRAL";
     if (bps2 > neutralBps) return "BULLISH";
@@ -15810,14 +15814,14 @@ var process = globalThis.process || { env: {} };
       }
       const atr = priorAtr(bars, i, cfg);
       const auto = useAuto ? collectLevelsKnownAt(bars, i, cfg, timeframe, mem.extras) : [];
-      const known2 = mergeLevels(auto, injected, mem.extras, bar.time);
-      for (const lv of known2) {
+      const known3 = mergeLevels(auto, injected, mem.extras, bar.time);
+      for (const lv of known3) {
         if (!levelsUsed.some((x) => x.id === lv.id)) levelsUsed.push(lv);
         if (!mem.tracks.has(lv.id)) mem.tracks.set(lv.id, newTrack(lv));
       }
       const candleConfirmed = [];
       const candleForming = [];
-      for (const lv of known2) {
+      for (const lv of known3) {
         const track = mem.tracks.get(lv.id);
         if (!track) continue;
         const snapshot = incomplete ? {
@@ -17159,6 +17163,482 @@ Buy effort. The close finished ${Math.round((1 - hold) * 100)}% down the candle,
     return marks;
   }
 
+  // src/footprint/delta-progress.ts
+  var DEFAULT_DELTA_PROGRESS_CONFIG = {
+    deltaLookback: 50,
+    minHistory: 20,
+    extremePercentile: 95,
+    strongPercentile: 80,
+    weakPercentile: 20,
+    flatRatioPct: 2,
+    minEffortRatioPct: 15,
+    atrLookback: 14,
+    minAtrBars: 5,
+    lowProgressAtr: 0.1,
+    highProgressAtr: 0.3,
+    effortResponseProgressFloor: 0.01,
+    responseEffortDeltaFloor: 1,
+    effortResponseHighPercentile: 80,
+    effortResponseLowPercentile: 20
+  };
+  function cfgOf(partial) {
+    return { ...DEFAULT_DELTA_PROGRESS_CONFIG, ...partial ?? {} };
+  }
+  function trueRange(high, low, prevClose) {
+    if (![high, low].every((n) => Number.isFinite(n)) || high < low) return null;
+    const hl = high - low;
+    if (prevClose == null || !Number.isFinite(prevClose)) return hl;
+    return Math.max(hl, Math.abs(high - prevClose), Math.abs(low - prevClose));
+  }
+  function priorAtr2(bars, index, lookback = DEFAULT_DELTA_PROGRESS_CONFIG.atrLookback, minBars = DEFAULT_DELTA_PROGRESS_CONFIG.minAtrBars) {
+    if (index < 1) return null;
+    const start = Math.max(1, index - lookback);
+    let sum = 0;
+    let n = 0;
+    for (let i = start; i < index; i++) {
+      const prevClose = bars[i - 1]?.close;
+      const tr = trueRange(bars[i].high, bars[i].low, prevClose ?? null);
+      if (tr == null || !Number.isFinite(tr)) continue;
+      sum += tr;
+      n += 1;
+    }
+    if (n < minBars) return null;
+    const atr = sum / n;
+    if (!(atr > 0) || !Number.isFinite(atr)) return null;
+    return atr;
+  }
+  function percentileRank(value, prior) {
+    if (!Number.isFinite(value) || prior.length === 0) return null;
+    let le = 0;
+    for (const sample of prior) {
+      if (Number.isFinite(sample) && sample <= value) le += 1;
+    }
+    return le / prior.length * 100;
+  }
+  function deltaRatioPercent(buy, sell) {
+    if (![buy, sell].every((n) => Number.isFinite(n)) || buy < 0 || sell < 0) return null;
+    const total = buy + sell;
+    if (!(total > 0)) return null;
+    const ratio = (buy - sell) / total * 100;
+    return Number.isFinite(ratio) ? ratio : null;
+  }
+  function candleBodyPct(bar) {
+    const open = Number(bar.open);
+    const close = Number(bar.close);
+    if (![open, close].every((n) => Number.isFinite(n)) || close <= 0) return null;
+    const pct = Math.abs(close - open) / close * 100;
+    return Number.isFinite(pct) ? pct : null;
+  }
+  var ABSORPTION_BODY_FLOOR_PCT = 0.01;
+  function absorptionBodyRatioOf(candleBodyPctValue, deltaRatioPct, bodyFloorPct = ABSORPTION_BODY_FLOOR_PCT) {
+    if (candleBodyPctValue == null || !Number.isFinite(candleBodyPctValue)) return null;
+    if (deltaRatioPct == null || !Number.isFinite(deltaRatioPct)) return null;
+    const floor = bodyFloorPct > 0 && Number.isFinite(bodyFloorPct) ? bodyFloorPct : ABSORPTION_BODY_FLOOR_PCT;
+    const denom = Math.max(candleBodyPctValue, floor);
+    const ratio = Math.abs(deltaRatioPct) / denom;
+    return Number.isFinite(ratio) ? ratio : null;
+  }
+  function bodyEffortRatioOf(candleBodyPctValue, deltaRatioPct, deltaRatioFloorPct = 1) {
+    if (candleBodyPctValue == null || !Number.isFinite(candleBodyPctValue)) return null;
+    if (deltaRatioPct == null || !Number.isFinite(deltaRatioPct)) return null;
+    const floor = deltaRatioFloorPct > 0 && Number.isFinite(deltaRatioFloorPct) ? deltaRatioFloorPct : 1;
+    const denom = Math.max(Math.abs(deltaRatioPct), floor);
+    const ratio = candleBodyPctValue / denom;
+    return Number.isFinite(ratio) ? ratio : null;
+  }
+  function strengthState(percentile, config) {
+    if (percentile == null || !Number.isFinite(percentile)) return "INSUFFICIENT_DATA";
+    if (percentile >= config.extremePercentile) return "EXTREME";
+    if (percentile >= config.strongPercentile) return "STRONG";
+    if (percentile < config.weakPercentile) return "WEAK";
+    return "NORMAL";
+  }
+  function magnitudeOf(absProgress, config) {
+    if (absProgress <= config.lowProgressAtr) return "LOW_PROGRESS";
+    if (absProgress <= config.highProgressAtr) return "MODERATE_PROGRESS";
+    return "HIGH_PROGRESS";
+  }
+  function effortOf(input) {
+    const { side: side2, strength, ratio, progress, config } = input;
+    const strong = strength === "STRONG" || strength === "EXTREME";
+    if (!strong || ratio == null || progress == null || !Number.isFinite(progress)) return "INSUFFICIENT";
+    if (Math.abs(ratio) < config.minEffortRatioPct) return "NEUTRAL";
+    if (side2 === "NONE") return "NEUTRAL";
+    const withAggression = progress > config.lowProgressAtr;
+    if (side2 === "BUY") return withAggression ? "BUYERS_EFFECTIVE" : "BUYER_NO_PROGRESS";
+    if (side2 === "SELL") return withAggression ? "SELLERS_EFFECTIVE" : "SELLER_NO_PROGRESS";
+    return "NEUTRAL";
+  }
+  function effortResponseRatio(absoluteDelta, directionalProgressATR, progressFloor = DEFAULT_DELTA_PROGRESS_CONFIG.effortResponseProgressFloor) {
+    if (!(absoluteDelta >= 0) || !Number.isFinite(absoluteDelta)) return null;
+    if (directionalProgressATR == null || !Number.isFinite(directionalProgressATR)) return null;
+    const floor = progressFloor > 0 && Number.isFinite(progressFloor) ? progressFloor : 0.01;
+    const denom = Math.max(Math.abs(directionalProgressATR), floor);
+    const ratio = absoluteDelta / denom;
+    return Number.isFinite(ratio) ? ratio : null;
+  }
+  function responseEffortRatio(absoluteDelta, directionalProgressATR, deltaFloor = DEFAULT_DELTA_PROGRESS_CONFIG.responseEffortDeltaFloor) {
+    if (!(absoluteDelta >= 0) || !Number.isFinite(absoluteDelta)) return null;
+    if (directionalProgressATR == null || !Number.isFinite(directionalProgressATR)) return null;
+    const floor = deltaFloor > 0 && Number.isFinite(deltaFloor) ? deltaFloor : 1;
+    const denom = Math.max(absoluteDelta, floor);
+    const ratio = Math.abs(directionalProgressATR) / denom;
+    return Number.isFinite(ratio) ? ratio : null;
+  }
+  function medianOf(values) {
+    if (!values.length) return null;
+    const sorted = values.slice().sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+  var RESPONSE_GOT_PCT_CAP = 250;
+  function expectedProgressFromEffort(absoluteDelta, priors, minPeers = 5, minExpectedAtr = DEFAULT_DELTA_PROGRESS_CONFIG.lowProgressAtr) {
+    if (!(absoluteDelta > 0) || !Number.isFinite(absoluteDelta)) return null;
+    const lo = absoluteDelta * 0.5;
+    const hi = absoluteDelta * 2;
+    const peers = [];
+    const efficiencies = [];
+    for (const prior of priors) {
+      if (prior.absoluteDelta == null || prior.directionalProgressATR == null) continue;
+      if (!(prior.directionalProgressATR > 0)) continue;
+      if (prior.responseEffortRatio != null && Number.isFinite(prior.responseEffortRatio) && prior.responseEffortRatio > 0) {
+        efficiencies.push(prior.responseEffortRatio);
+      }
+      if (prior.absoluteDelta >= lo && prior.absoluteDelta <= hi) {
+        peers.push(prior.directionalProgressATR);
+      }
+    }
+    let expected = null;
+    if (peers.length >= minPeers) expected = medianOf(peers);
+    else {
+      const eff = medianOf(efficiencies);
+      if (eff == null || !(eff > 0) || efficiencies.length < minPeers) return null;
+      expected = absoluteDelta * eff;
+    }
+    if (expected == null || !Number.isFinite(expected) || !(expected > 0)) return null;
+    const floor = minExpectedAtr > 0 && Number.isFinite(minExpectedAtr) ? minExpectedAtr : 0.1;
+    return Math.max(expected, floor);
+  }
+  function responseGotPctOf(directionalProgressATR, priceProgressState, expectedProgressATR, cap = RESPONSE_GOT_PCT_CAP) {
+    if (expectedProgressATR == null || !(expectedProgressATR > 0) || !Number.isFinite(expectedProgressATR)) return null;
+    if (directionalProgressATR == null || !Number.isFinite(directionalProgressATR)) return null;
+    if (priceProgressState === "AGAINST_AGGRESSION") return 0;
+    const raw = Math.round(Math.abs(directionalProgressATR) / expectedProgressATR * 100);
+    const limit = cap > 0 && Number.isFinite(cap) ? cap : RESPONSE_GOT_PCT_CAP;
+    return Math.min(limit, raw);
+  }
+  function effortResponseStateOf(input) {
+    if (input.against) return "AGAINST";
+    if (input.percentile == null || !Number.isFinite(input.percentile)) return "INSUFFICIENT";
+    if (input.percentile >= input.config.effortResponseHighPercentile) return "HIGH";
+    if (input.percentile < input.config.effortResponseLowPercentile) return "LOW";
+    return "NORMAL";
+  }
+  function responseEffortStateFrom(effortResponseState) {
+    switch (effortResponseState) {
+      case "HIGH":
+        return "LOW";
+      case "LOW":
+        return "HIGH";
+      case "NORMAL":
+        return "NORMAL";
+      case "AGAINST":
+        return "AGAINST";
+      case "INSUFFICIENT":
+        return "INSUFFICIENT";
+      case "UNAVAILABLE":
+        return "UNAVAILABLE";
+      default:
+        return "UNAVAILABLE";
+    }
+  }
+  function flowBlocked(quality) {
+    return quality === "UNAVAILABLE" || quality === "STALE";
+  }
+  function annotateDeltaProgress(bars, options = {}) {
+    const config = cfgOf(options);
+    const lastIsLive = !!options.lastIsLive;
+    const absHistory = bars.map((bar) => {
+      const quality = flowDataQuality(bar);
+      if (flowBlocked(quality)) return null;
+      const { buy, sell } = aggressiveVolumes(bar);
+      if (!(buy + sell > 0)) return null;
+      return Math.abs(candleDelta(bar));
+    });
+    const drafts = bars.map((bar, index) => {
+      const incomplete = lastIsLive && index === bars.length - 1;
+      const quality = flowDataQuality(bar);
+      const ohlcOk = [bar.open, bar.high, bar.low, bar.close].every((n) => Number.isFinite(n)) && bar.open > 0 && bar.high >= bar.low;
+      const base = emptyResult(bar.time, incomplete);
+      if (flowBlocked(quality)) {
+        return { ...base, dataQuality: quality === "STALE" ? "STALE" : "UNAVAILABLE" };
+      }
+      const { buy, sell } = aggressiveVolumes(bar);
+      const ratio = deltaRatioPercent(buy, sell);
+      if (ratio == null) {
+        return { ...base, dataQuality: "UNAVAILABLE", deltaStrengthState: "UNAVAILABLE", priceProgressState: ohlcOk ? "INSUFFICIENT_DATA" : "UNAVAILABLE" };
+      }
+      const delta = buy - sell;
+      const absoluteDelta = Math.abs(delta);
+      const from = Math.max(0, index - config.deltaLookback);
+      const prior = [];
+      for (let j = from; j < index; j++) {
+        const sample = absHistory[j];
+        if (sample != null) prior.push(sample);
+      }
+      const percentile = prior.length >= config.minHistory ? percentileRank(absoluteDelta, prior) : null;
+      const deltaStrengthState = percentile == null ? "INSUFFICIENT_DATA" : strengthState(percentile, config);
+      const deltaSide = Math.abs(ratio) < config.flatRatioPct ? "NONE" : delta > 0 ? "BUY" : delta < 0 ? "SELL" : "NONE";
+      const atr = ohlcOk ? priorAtr2(bars, index, config.atrLookback, config.minAtrBars) : null;
+      const disp = ohlcOk ? computeDisplacement(bar, { atr }) : null;
+      const displacementRaw = disp && Number.isFinite(disp.displacementRaw) ? disp.displacementRaw : null;
+      const candleBodyPctValue = ohlcOk ? candleBodyPct(bar) : null;
+      const absorptionBodyRatio = absorptionBodyRatioOf(candleBodyPctValue, ratio);
+      const bodyEffortRatio = bodyEffortRatioOf(candleBodyPctValue, ratio);
+      let directionalProgressATR = null;
+      let priceProgressState = "UNAVAILABLE";
+      let progressMagnitude = null;
+      if (!ohlcOk) {
+        priceProgressState = "UNAVAILABLE";
+      } else if (atr == null) {
+        priceProgressState = "INSUFFICIENT_DATA";
+      } else if (disp?.displacementATR == null || !Number.isFinite(disp.displacementATR)) {
+        priceProgressState = "UNAVAILABLE";
+      } else {
+        const sign = delta > 0 ? 1 : delta < 0 ? -1 : 0;
+        directionalProgressATR = sign * disp.displacementATR;
+        const mag = magnitudeOf(Math.abs(directionalProgressATR), config);
+        progressMagnitude = mag;
+        priceProgressState = directionalProgressATR < 0 ? "AGAINST_AGGRESSION" : mag;
+      }
+      const effortResultState = effortOf({
+        side: deltaSide,
+        strength: deltaStrengthState,
+        ratio,
+        progress: directionalProgressATR,
+        config
+      });
+      const effortResponseRatioValue = effortResponseRatio(
+        absoluteDelta,
+        directionalProgressATR,
+        config.effortResponseProgressFloor
+      );
+      const responseEffortRatioValue = responseEffortRatio(
+        absoluteDelta,
+        directionalProgressATR,
+        config.responseEffortDeltaFloor
+      );
+      const dataQuality = deltaStrengthState === "INSUFFICIENT_DATA" || priceProgressState === "INSUFFICIENT_DATA" ? "INSUFFICIENT_DATA" : quality === "PARTIAL" ? "PARTIAL" : "GOOD";
+      return {
+        time: bar.time,
+        delta,
+        absoluteDelta,
+        deltaStrengthPercentile: percentile,
+        deltaStrengthState,
+        deltaSide,
+        deltaRatioPercent: ratio,
+        directionalProgressATR,
+        priceProgressState,
+        progressMagnitude,
+        effortResultState,
+        effortResponseRatio: effortResponseRatioValue,
+        effortResponsePercentile: null,
+        effortResponseState: effortResponseRatioValue == null ? "UNAVAILABLE" : "INSUFFICIENT",
+        responseEffortRatio: responseEffortRatioValue,
+        responseEffortPercentile: null,
+        responseEffortState: responseEffortRatioValue == null ? "UNAVAILABLE" : "INSUFFICIENT",
+        expectedProgressATR: null,
+        responseGotPct: null,
+        candleBodyPct: candleBodyPctValue,
+        absorptionBodyRatio,
+        bodyEffortRatio,
+        absorptionBodyPercentile: null,
+        absorptionEffortResponseState: absorptionBodyRatio == null ? "UNAVAILABLE" : "INSUFFICIENT",
+        absorptionResponseEffortState: bodyEffortRatio == null ? "UNAVAILABLE" : "INSUFFICIENT",
+        dataQuality,
+        atr,
+        displacementRaw,
+        incomplete
+      };
+    });
+    const ratioHistory = drafts.map((d) => d.effortResponseRatio);
+    const absorptionHistory = drafts.map((d) => d.absorptionBodyRatio);
+    const minExpectedPeers = Math.max(5, Math.min(8, Math.floor(config.minHistory / 4)));
+    return drafts.map((draft, index) => {
+      const from = Math.max(0, index - config.deltaLookback);
+      const expectedPriors = drafts.slice(from, index);
+      const expectedProgressATR = draft.absoluteDelta == null ? null : expectedProgressFromEffort(
+        draft.absoluteDelta,
+        expectedPriors,
+        minExpectedPeers,
+        config.lowProgressAtr
+      );
+      const responseGotPct = responseGotPctOf(
+        draft.directionalProgressATR,
+        draft.priceProgressState,
+        expectedProgressATR
+      );
+      const against = draft.priceProgressState === "AGAINST_AGGRESSION";
+      let absorptionBodyPercentile = null;
+      let absorptionEffortResponseState = draft.absorptionBodyRatio == null ? "UNAVAILABLE" : "INSUFFICIENT";
+      let absorptionResponseEffortState = draft.bodyEffortRatio == null ? "UNAVAILABLE" : "INSUFFICIENT";
+      if (draft.absorptionBodyRatio != null) {
+        const absPrior = [];
+        for (let j = from; j < index; j++) {
+          const sample = absorptionHistory[j];
+          if (sample != null) absPrior.push(sample);
+        }
+        absorptionBodyPercentile = absPrior.length >= config.minHistory ? percentileRank(draft.absorptionBodyRatio, absPrior) : null;
+        absorptionEffortResponseState = effortResponseStateOf({
+          against,
+          percentile: absorptionBodyPercentile,
+          config
+        });
+        absorptionResponseEffortState = responseEffortStateFrom(absorptionEffortResponseState);
+      }
+      const bodyFields = {
+        expectedProgressATR,
+        responseGotPct,
+        absorptionBodyPercentile,
+        absorptionEffortResponseState,
+        absorptionResponseEffortState
+      };
+      if (draft.effortResponseRatio == null) {
+        return {
+          ...draft,
+          ...bodyFields,
+          responseEffortState: draft.responseEffortRatio == null ? "UNAVAILABLE" : draft.responseEffortState
+        };
+      }
+      const prior = [];
+      for (let j = from; j < index; j++) {
+        const sample = ratioHistory[j];
+        if (sample != null) prior.push(sample);
+      }
+      const erPercentile = prior.length >= config.minHistory ? percentileRank(draft.effortResponseRatio, prior) : null;
+      const effortResponseState = effortResponseStateOf({ against, percentile: erPercentile, config });
+      const responseEffortPercentile = erPercentile == null ? null : 100 - erPercentile;
+      return {
+        ...draft,
+        effortResponsePercentile: erPercentile,
+        effortResponseState,
+        responseEffortPercentile,
+        responseEffortState: responseEffortStateFrom(effortResponseState),
+        ...bodyFields
+      };
+    });
+  }
+  function emptyResult(time, incomplete) {
+    return {
+      time,
+      delta: null,
+      absoluteDelta: null,
+      deltaStrengthPercentile: null,
+      deltaStrengthState: "UNAVAILABLE",
+      deltaSide: "NONE",
+      deltaRatioPercent: null,
+      directionalProgressATR: null,
+      priceProgressState: "UNAVAILABLE",
+      progressMagnitude: null,
+      effortResultState: "INSUFFICIENT",
+      effortResponseRatio: null,
+      effortResponsePercentile: null,
+      effortResponseState: "UNAVAILABLE",
+      responseEffortRatio: null,
+      responseEffortPercentile: null,
+      responseEffortState: "UNAVAILABLE",
+      expectedProgressATR: null,
+      responseGotPct: null,
+      candleBodyPct: null,
+      absorptionBodyRatio: null,
+      bodyEffortRatio: null,
+      absorptionBodyPercentile: null,
+      absorptionEffortResponseState: "UNAVAILABLE",
+      absorptionResponseEffortState: "UNAVAILABLE",
+      dataQuality: "UNAVAILABLE",
+      atr: null,
+      displacementRaw: null,
+      incomplete
+    };
+  }
+
+  // src/effort-fail/trend-cant-follow.ts
+  var TREND_CANT_FOLLOW_LOOKBACK = 6;
+  var TREND_CANT_FOLLOW_DRIFT = 25e-4;
+  var TREND_CANT_FOLLOW_FLAT = 5e-4;
+  function known2(n) {
+    return n != null && Number.isFinite(n);
+  }
+  function trendOf(bars, index) {
+    const start = index - TREND_CANT_FOLLOW_LOOKBACK;
+    if (start < 0) return null;
+    const first = bars[start]?.close;
+    const last = bars[index - 1]?.close;
+    if (!known2(first) || !known2(last) || !(first > 0)) return null;
+    const change = (last - first) / first;
+    if (change <= -TREND_CANT_FOLLOW_DRIFT) return "SELL";
+    if (change >= TREND_CANT_FOLLOW_DRIFT) return "BUY";
+    return null;
+  }
+  function closeVsPrev(bars, index) {
+    const prev = bars[index - 1]?.close;
+    const close = bars[index]?.close;
+    if (!known2(prev) || !known2(close) || !(prev > 0)) return null;
+    return (close - prev) / prev;
+  }
+  function closeContinued(side2, change) {
+    if (change == null) return false;
+    return side2 === "SELL" ? change < -TREND_CANT_FOLLOW_FLAT : change > TREND_CANT_FOLLOW_FLAT;
+  }
+  function bodyAgainst(bar, side2) {
+    if (![bar.open, bar.close].every((n) => Number.isFinite(n))) return false;
+    return side2 === "SELL" ? bar.close > bar.open : bar.close < bar.open;
+  }
+  function effortFailed(bar, row, side2, change) {
+    const deltaSide = row?.deltaSide ?? "NONE";
+    if (deltaSide !== side2) return { failed: false, against: false, closeFailed: false };
+    const prog = row?.directionalProgressATR;
+    const against = known2(prog) ? prog < 0 : bodyAgainst(bar, side2);
+    const closeFailed = !closeContinued(side2, change);
+    return { failed: against, against, closeFailed };
+  }
+  function markOf(bars, index, side2, row, change, against, closeFailed) {
+    const sell = side2 === "SELL";
+    const letter = sell ? "S" : "B";
+    return {
+      time: bars[index].time,
+      index,
+      side: side2,
+      trend: side2,
+      text: letter,
+      short: letter,
+      color: sell ? "#fca5a5" : "#86efac",
+      tip: sell ? "S\nDowntrend. Sell effort failed: price moved against the sell delta." : "B\nUptrend. Buy effort failed: price moved against the buy delta.",
+      delta: row?.delta ?? null,
+      deltaSide: row?.deltaSide ?? "NONE",
+      prog: known2(row?.directionalProgressATR) ? row.directionalProgressATR : null,
+      closeVsPrev: change,
+      against,
+      closeFailed
+    };
+  }
+  function trendCantFollowMarks(bars, options = {}) {
+    if (!bars.length) return [];
+    const last = options.lastIsLive ? bars.length - 1 : bars.length;
+    const progress = options.progress ?? annotateDeltaProgress(bars, { lastIsLive: !!options.lastIsLive });
+    const marks = [];
+    for (let index = TREND_CANT_FOLLOW_LOOKBACK; index < last; index++) {
+      const trend = trendOf(bars, index);
+      if (!trend) continue;
+      const change = closeVsPrev(bars, index);
+      const row = progress[index];
+      const result = effortFailed(bars[index], row, trend, change);
+      if (!result.failed) continue;
+      marks.push(markOf(bars, index, trend, row, change, result.against, result.closeFailed));
+    }
+    return marks;
+  }
+
   // src/client/browser-hub.ts
   var WATCHLIST_KEY = "orderflow.activeWatchlist";
   var FOOTPRINT_PUSH_MS = 250;
@@ -17522,6 +18002,7 @@ Buy effort. The close finished ${Math.round((1 - hold) * 100)}% down the candle,
     catalog: FULL_WATCHLIST_CATALOG,
     entryMarks,
     couldntMarks,
+    trendCantFollowMarks,
     bookMarks,
     trapMarks,
     levelMarks,
