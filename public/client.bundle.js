@@ -17604,16 +17604,16 @@ Buy effort. The close finished ${Math.round((1 - hold) * 100)}% down the candle,
   }
   function markOf(bars, index, side2, row, change, against, closeFailed) {
     const sell = side2 === "SELL";
-    const letter = sell ? "S" : "B";
+    const label = sell ? "S FAIL" : "B FAIL";
     return {
       time: bars[index].time,
       index,
       side: side2,
       trend: side2,
-      text: letter,
-      short: letter,
+      text: label,
+      short: label,
       color: sell ? "#fca5a5" : "#86efac",
-      tip: sell ? "S\nDowntrend. Sell effort failed: price moved against the sell delta." : "B\nUptrend. Buy effort failed: price moved against the buy delta.",
+      tip: sell ? "S FAIL\nDowntrend. Sell effort failed: price moved against the sell delta. Not a sell setup." : "B FAIL\nUptrend. Buy effort failed: price moved against the buy delta. Not a buy setup.",
       delta: row?.delta ?? null,
       deltaSide: row?.deltaSide ?? "NONE",
       prog: known2(row?.directionalProgressATR) ? row.directionalProgressATR : null,

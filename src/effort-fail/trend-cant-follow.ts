@@ -5,8 +5,8 @@
  * Effort: this candle's delta is that trend side.
  * Effort failed: PROG went against that delta. Price did not follow the effort.
  *
- * Downtrend + sell effort failed → SELL CAN'T FOLLOW
- * Uptrend + buy effort failed → BUY CAN'T FOLLOW
+ * Downtrend + sell effort failed → S FAIL
+ * Uptrend + buy effort failed → B FAIL
  *
  * Closed candles only. The mark describes the candle that already closed.
  */
@@ -101,18 +101,18 @@ function markOf(
   closeFailed: boolean,
 ): TrendCantFollowMark {
   const sell = side === 'SELL';
-  const letter = sell ? 'S' : 'B';
+  const label = sell ? 'S FAIL' : 'B FAIL';
   return {
     time: bars[index]!.time,
     index,
     side,
     trend: side,
-    text: letter,
-    short: letter,
+    text: label,
+    short: label,
     color: sell ? '#fca5a5' : '#86efac',
     tip: sell
-      ? 'S\nDowntrend. Sell effort failed: price moved against the sell delta.'
-      : 'B\nUptrend. Buy effort failed: price moved against the buy delta.',
+      ? 'S FAIL\nDowntrend. Sell effort failed: price moved against the sell delta. Not a sell setup.'
+      : 'B FAIL\nUptrend. Buy effort failed: price moved against the buy delta. Not a buy setup.',
     delta: row?.delta ?? null,
     deltaSide: row?.deltaSide ?? 'NONE',
     prog: known(row?.directionalProgressATR) ? row!.directionalProgressATR : null,

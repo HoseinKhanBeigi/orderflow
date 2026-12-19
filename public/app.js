@@ -2576,7 +2576,7 @@ function couldntMarks(bars, liveTime) {
   return impl(bars, liveTime, rows);
 }
 
-/** S = downtrend sell effort failed. B = uptrend buy effort failed. Closed candles only. */
+/** S FAIL = downtrend sell effort failed. B FAIL = uptrend buy effort failed. Not a setup. Closed candles only. */
 function trendCantFollowMarks(bars, liveTime, progress) {
   const impl = window.OrderFlowClient?.trendCantFollowMarks;
   if (!impl || !bars?.length) return new Map();

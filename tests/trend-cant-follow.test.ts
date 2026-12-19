@@ -68,7 +68,7 @@ describe('trendCantFollowMarks', () => {
     expect(marks).toHaveLength(1);
     expect(marks[0]?.side).toBe('SELL');
     expect(marks[0]?.against).toBe(true);
-    expect(marks[0]?.text).toBe('S');
+    expect(marks[0]?.text).toBe('S FAIL');
   });
 
   it('marks an uptrend buy candle whose effort failed to follow', () => {
@@ -79,7 +79,7 @@ describe('trendCantFollowMarks', () => {
     expect(marks).toHaveLength(1);
     expect(marks[0]?.side).toBe('BUY');
     expect(marks[0]?.against).toBe(true);
-    expect(marks[0]?.text).toBe('B');
+    expect(marks[0]?.text).toBe('B FAIL');
   });
 
   it('stays quiet when sell effort still moved price down', () => {

@@ -196,8 +196,8 @@ function printMark(symbol: string, mark: TrendCantFollowMark, next: string | nul
 async function main(): Promise<void> {
   console.log(`Trend candle that can't follow, based on effort failed`);
   console.log(`Binance ${market}  ${interval}  last ${days}d`);
-  console.log('SELL CAN\'T FOLLOW = downtrend, sell effort failed');
-  console.log('BUY CAN\'T FOLLOW = uptrend, buy effort failed');
+  console.log('S FAIL = downtrend, sell effort failed');
+  console.log('B FAIL = uptrend, buy effort failed');
   console.log('');
 
   for (const symbol of symbols) {
@@ -227,12 +227,12 @@ async function main(): Promise<void> {
     const buyN = nextCounts.buyUp + nextCounts.buyDown + nextCounts.buyFlat;
     if (sellN) {
       console.log(
-        `After SELL CAN'T FOLLOW, next close: up ${nextCounts.sellUp}/${sellN}, down ${nextCounts.sellDown}/${sellN}, flat ${nextCounts.sellFlat}/${sellN}`,
+        `After S FAIL, next close: up ${nextCounts.sellUp}/${sellN}, down ${nextCounts.sellDown}/${sellN}, flat ${nextCounts.sellFlat}/${sellN}`,
       );
     }
     if (buyN) {
       console.log(
-        `After BUY CAN'T FOLLOW, next close: up ${nextCounts.buyUp}/${buyN}, down ${nextCounts.buyDown}/${buyN}, flat ${nextCounts.buyFlat}/${buyN}`,
+        `After B FAIL, next close: up ${nextCounts.buyUp}/${buyN}, down ${nextCounts.buyDown}/${buyN}, flat ${nextCounts.buyFlat}/${buyN}`,
       );
     }
     console.log('');
