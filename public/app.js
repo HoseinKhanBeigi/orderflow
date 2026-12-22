@@ -1289,6 +1289,9 @@ const FP_COLS_MAX = 4;
 const FP_FLOW_LOOKBACK_KEY = 'fpFlowLookback';
 const FP_FLOW_LOOKBACK_OPTIONS = [8, 16, 24, 32, 48, 64];
 const FP_FLOW_LOOKBACK_DEFAULT = 32;
+const FP_ENTRY_WINDOW_KEY = 'fpEntryWindow';
+const FP_ENTRY_WINDOW_OPTIONS = [10, 16, 25, 32, 48, 64];
+const FP_ENTRY_WINDOW_DEFAULT = 25;
 
 function readFpCols() {
   const n = Number(localStorage.getItem(FP_COLS_KEY));
@@ -1301,6 +1304,13 @@ function readFpFlowLookback() {
   if (!Number.isFinite(n)) return FP_FLOW_LOOKBACK_DEFAULT;
   const rounded = Math.round(n);
   return FP_FLOW_LOOKBACK_OPTIONS.includes(rounded) ? rounded : FP_FLOW_LOOKBACK_DEFAULT;
+}
+
+function readFpEntryWindow() {
+  const n = Number(localStorage.getItem(FP_ENTRY_WINDOW_KEY));
+  if (!Number.isFinite(n)) return FP_ENTRY_WINDOW_DEFAULT;
+  const rounded = Math.round(n);
+  return FP_ENTRY_WINDOW_OPTIONS.includes(rounded) ? rounded : FP_ENTRY_WINDOW_DEFAULT;
 }
 
 // Whole-app zoom (same effect as browser Cmd/Ctrl +/-), so the denser layout
@@ -1356,6 +1366,7 @@ function applyStermMode(mode = fpStermMode) {
 
 let fpColsPerRow = readFpCols();
 let fpFlowLookback = readFpFlowLookback();
+let fpEntryWindow = readFpEntryWindow();
 
 function applyFpCols(cols = fpColsPerRow) {
   const n = Math.min(FP_COLS_MAX, Math.max(FP_COLS_MIN, Math.round(Number(cols)) || 1));
@@ -1366,6 +1377,17 @@ function applyFpCols(cols = fpColsPerRow) {
   const select = document.getElementById('fp-cols-select');
   if (select && select.value !== String(n)) select.value = String(n);
   resizeAllFpViews();
+}
+
+function applyFpEntryWindow(n = fpEntryWindow) {
+  const rounded = Math.round(Number(n));
+  fpEntryWindow = FP_ENTRY_WINDOW_OPTIONS.includes(rounded)
+    ? rounded
+    : FP_ENTRY_WINDOW_DEFAULT;
+  localStorage.setItem(FP_ENTRY_WINDOW_KEY, String(fpEntryWindow));
+  const select = document.getElementById('fp-entry-window-select');
+  if (select && select.value !== String(fpEntryWindow)) select.value = String(fpEntryWindow);
+  for (const sym of fpViews.keys()) drawFootprint(sym);
 }
 
 function applyFpFlowLookback(n = fpFlowLookback) {
@@ -1898,6 +1920,9 @@ function initChart() {
     document.getElementById('fp-flow-lookback-select')?.addEventListener('change', (e) => {
       applyFpFlowLookback(e.target.value);
     });
+    document.getElementById('fp-entry-window-select')?.addEventListener('change', (e) => {
+      applyFpEntryWindow(e.target.value);
+    });
     document.getElementById('fp-delta-progress-select')?.addEventListener('change', (e) => {
       applyDeltaProgressMode(e.target.value);
     });
@@ -1907,6 +1932,7 @@ function initChart() {
       applyLevelEventOpts({ ...fpLevelEventOpts, [input.dataset.le]: input.checked });
     });
     applyFpFlowLookback(fpFlowLookback);
+    applyFpEntryWindow(fpEntryWindow);
     applyDeltaProgressMode(fpDeltaProgressMode);
     applyLevelEventOpts(fpLevelEventOpts);
   }
@@ -5611,7 +5637,12 @@ function drawFootprint(symbol = selectedSymbol) {
   const bookByTime = bookMarks(bars, nowBucket);
   const trapByTime = trapMarks(bars, nowBucket);
   const levelByTime = levelMarks(bars, nowBucket);
-  const entryByTime = attachLiveFuelContext(symbol, entryMarks(bars, nowBucket, deltaProgress), bars, nowBucket);
+  const entryByTime = attachLiveFuelContext(
+    symbol,
+    filterEntryMarksToWindow(entryMarks(bars, nowBucket, deltaProgress), bars, nowBucket, fpEntryWindow),
+    bars,
+    nowBucket,
+  );
 
   for (let i = 0; i < visible.length; i++) {
     const bar = visible[i];
@@ -6540,7 +6571,7 @@ function pushFpAlert(alert) {
 
 const ENTRY_SEEN_KEY = 'fpEntryAlerts';
 /**
- * BUY/SELL 1–4 entry rules live in src/entry-signal (bundled into client.bundle.js),
+ * BUY/SELL 1–8 entry rules live in src/entry-signal (bundled into client.bundle.js),
  * so the chart, the alerts and scripts/backtest-entries.ts all run the same code.
  */
 const ENTRY_PRIOR_BARS = window.OrderFlowClient?.ENTRY_PRIOR_BARS ?? 6;
@@ -6552,6 +6583,22 @@ function entryMarks(bars, liveTime, progress) {
   if (!impl || !bars?.length) return new Map();
   const rows = progress || annotateDeltaProgress(bars, { lastIsLive: bars[bars.length - 1]?.time === liveTime });
   return impl(bars, liveTime, rows);
+}
+
+/** Keep BUY/SELL 1–8 marks on the last N closed candles. Each mark still reads the 6 candles before it. */
+function filterEntryMarksToWindow(marks, bars, liveTime, windowSize = fpEntryWindow) {
+  if (!marks?.size || !bars?.length) return new Map();
+  let last = bars.length - 1;
+  if (liveTime != null && bars[last]?.time === liveTime) last -= 1;
+  if (last < 0) return new Map();
+  const start = Math.max(0, last - Math.max(1, windowSize) + 1);
+  const from = bars[start]?.time;
+  if (from == null) return new Map();
+  const out = new Map();
+  for (const [time, mark] of marks) {
+    if (time >= from) out.set(time, mark);
+  }
+  return out;
 }
 
 /** Live fuel lead, for the newest state only. Older candles never stored this. */

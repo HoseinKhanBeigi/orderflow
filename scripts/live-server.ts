@@ -49,6 +49,8 @@ import {
   windowBars,
 } from '../src/backtest/index.js';
 import { buildSimulator } from './build-simulator.js';
+import { fetchEntryBars } from '../src/entry-states/bars.js';
+import { scanEntryWindow } from '../src/entry-states/window.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC = join(__dirname, '../public');
@@ -274,6 +276,25 @@ const server = createServer(async (req, res) => {
       } catch (err) {
         res.writeHead(502, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'lab dataset failed', bars: [] }));
+      }
+      return;
+    }
+
+    if (req.url?.startsWith('/api/entry-window')) {
+      const u = new URL(req.url, `http://127.0.0.1:${PORT}`);
+      const symbol = (u.searchParams.get('symbol') ?? 'NEARUSDT').toUpperCase();
+      const interval = u.searchParams.get('interval') ?? '15m';
+      const market = u.searchParams.get('market') === 'spot' ? 'spot' : 'perp';
+      const rawWindow = Number(u.searchParams.get('window') ?? 25);
+      const windowSize = Number.isFinite(rawWindow) ? Math.min(200, Math.max(1, Math.floor(rawWindow))) : 25;
+      try {
+        const need = Math.max(windowSize + 60, 80);
+        const { bars, source } = await fetchEntryBars(symbol, interval, market, need);
+        const scan = scanEntryWindow(bars, windowSize);
+        json(res, { symbol, interval, market, source, ...scan });
+      } catch (err) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'entry window failed', hits: [] }));
       }
       return;
     }
@@ -657,6 +678,7 @@ async function main(): Promise<void> {
     console.log(`\n  Order Flow Dashboard`);
     console.log(`  http://localhost:${PORT}`);
     console.log(`  Backtest lab: http://localhost:${PORT}/lab.html`);
+    console.log(`  Entry states window: http://localhost:${PORT}/states.html`);
     console.log(`  Exchanges (perp): ${EXCHANGES.map((id) => EXCHANGE_LABELS[id]).join(' · ')}`);
     console.log(`  Exchanges (spot): ${SPOT_EXCHANGES.map((id) => EXCHANGE_LABELS[id]).join(' · ')}`);
     console.log(`  Active watchlist: ${coins.map((c) => c.label).join(' · ') || '(none)'}`);

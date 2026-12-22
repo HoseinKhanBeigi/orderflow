@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Entry states window</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; background: #07090d; color: #e8edf4; font: 14px/1.45 Inter, system-ui, sans-serif; }
+    main { max-width: 920px; margin: 0 auto; padding: 24px; }
+    a { color: #5b9fd4; }
+    h1 { font-size: 22px; margin: 12px 0 6px; }
+    p { color: #7d8796; }
+    form { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0; align-items: end; }
+    label { display: grid; gap: 4px; color: #7d8796; font-size: 12px; }
+    input, select, button { background: #10141b; color: #e8edf4; border: 1px solid #1c2430; border-radius: 8px; padding: 8px 10px; }
+    button { cursor: pointer; background: #1c2430; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #1c2430; }
+    .buy { color: #26a69a; }
+    .sell { color: #ef5350; }
+    .muted { color: #7d8796; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="/">← Dashboard</a>
+    <h1>Entry states on a candle window</h1>
+    <p>BUY/SELL 1–8 on the candles you choose. These marks stay off the footprint chart. Each candle still reads the 6 candles before it.</p>
+    <form id="scan">
+      <label>Symbol <input id="symbol" value="NEARUSDT" spellcheck="false" /></label>
+      <label>Interval
+        <select id="interval">
+          <option>1m</option>
+          <option>5m</option>
+          <option selected>15m</option>
+          <option>30m</option>
+          <option>1h</option>
+          <option>4h</option>
+        </select>
+      </label>
+      <label>Window <input id="window" type="number" min="1" max="200" value="25" /></label>
+      <label>Market
+        <select id="market">
+          <option value="perp" selected>Futures</option>
+          <option value="spot">Spot</option>
+        </select>
+      </label>
+      <button type="submit">Scan</button>
+    </form>
+    <p id="status" class="muted">Choose a window and scan.</p>
+    <table>
+      <thead><tr><th>Time</th><th>State</th><th>Meaning</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </main>
+  <script>
+    const form = document.getElementById('scan');
+    const status = document.getElementById('status');
+    const rows = document.getElementById('rows');
+    function fmtLocal(sec) {
+      const d = new Date(sec * 1000);
+      const mo = d.getMonth() + 1;
+      const day = d.getDate();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      return `${mo}/${day} ${hh}:${mm}`;
+    }
+    async function runScan() {
+      const symbol = document.getElementById('symbol').value.trim().toUpperCase();
+      const interval = document.getElementById('interval').value;
+      const windowSize = document.getElementById('window').value;
+      const market = document.getElementById('market').value;
+      status.textContent = 'Scanning…';
+      rows.innerHTML = '';
+      try {
+        const url = `/api/entry-window?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&window=${encodeURIComponent(windowSize)}&market=${encodeURIComponent(market)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'scan failed');
+        const from = data.from ? fmtLocal(data.from) : '—';
+        const to = data.to ? fmtLocal(data.to) : '—';
+        status.textContent = `${data.symbol} · ${data.interval} · ${from} → ${to} · last closed candle · ${data.hits.length} states`;
+        if (!data.hits.length) {
+          rows.innerHTML = '<tr><td colspan="4" class="muted">No state in this window.</td></tr>';
+          return;
+        }
+        rows.innerHTML = data.hits.map((hit) => {
+          const time = fmtLocal(hit.time);
+          const cls = hit.side === 'buy' ? 'buy' : 'sell';
+          return `<tr><td>${time}</td><td class="${cls}">${hit.text}</td><td>${hit.detail}</td><td class="muted">${hit.marked ? 'mark' : 'same side'}</td></tr>`;
+        }).join('');
+      } catch (err) {
+        status.textContent = err instanceof Error ? err.message : 'scan failed';
+      }
+    }
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      runScan();
+    });
+    runScan();
+  </script>
+</body>
+</html>

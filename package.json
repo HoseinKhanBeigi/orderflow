@@ -20,7 +20,8 @@
     "dashboard": "tsx scripts/live-server.ts",
     "ui": "tsx scripts/live-server.ts",
     "backfill": "tsx scripts/backfill-footprint.ts",
-    "trend-cant-follow": "tsx scripts/trend-cant-follow.ts"
+    "trend-cant-follow": "tsx scripts/trend-cant-follow.ts",
+    "entry-window": "tsx scripts/entry-window.ts"
   },
   "packageManager": "pnpm@10.26.1",
   "engines": {
