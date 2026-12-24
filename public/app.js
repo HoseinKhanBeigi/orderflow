@@ -5306,7 +5306,8 @@ function drawFootprint(symbol = selectedSymbol) {
   }
 
   const { leftPad, priceAxisWidth, railW, candleW, cellW, barWidth, stride, visibleBars } = fpLayout(W);
-  const topPad = 100;
+  // Just enough room for the passive-book rail header (drawn up to 32px above the plot).
+  const topPad = 44;
   const plotBottom = 8;
   const chartH = Math.max(48, H - topPad - plotBottom);
   clampFpPan(view, bars.length, W);
