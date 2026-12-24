@@ -4772,17 +4772,6 @@ function formatCloseVsPrev(ratio) {
   return `${sign}${abs.toFixed(digits)}%`;
 }
 
-/** Price only: this close versus the previous close. Flat prints NONE. */
-function priceSideWon(close, prevClose) {
-  const ratio = closeVsPrevRatio(close, prevClose);
-  if (ratio == null) return null;
-  if (Math.abs(ratio) < 0.00005) {
-    return { text: 'NONE', short: 'NONE', color: '#94a3b8', ratio };
-  }
-  if (ratio > 0) return { text: 'BUY WON', short: 'BUY', color: '#22c55e', ratio };
-  return { text: 'SELL WON', short: 'SELL', color: '#ef4444', ratio };
-}
-
 const DELTA_PROGRESS_CFG = {
   deltaLookback: 50,
   minHistory: 20,
@@ -6052,25 +6041,6 @@ function drawFootprint(symbol = selectedSymbol) {
           footCtx.fillText('Δ —', cx, footY + 44, barWidth - 2);
         }
         footCtx.globalAlpha = 1;
-      }
-
-      const prevBar = startIdx + i > 0 ? bars[startIdx + i - 1] : null;
-      const closeNow = liveEdge ? livePx : bar.close;
-      const won = priceSideWon(closeNow, prevBar?.close);
-      if (won) {
-        const prevPx = Number(prevBar.close);
-        const wonHit = drawCouldntLabel(footCtx, {
-          text: won.text,
-          short: won.text,
-          color: won.color,
-          tip: [
-            'Close versus the previous close. Price only.',
-            `${fmtPriceAxis(prevPx)} → ${fmtPriceAxis(closeNow)}`,
-            formatCloseVsPrev(won.ratio),
-            won.text,
-          ].join('\n'),
-        }, cx, footY + 60, barWidth - 4);
-        if (wonHit) view.footHits.push(wonHit);
       }
 
       const verdictHit = drawBarBattleVerdict(footCtx, barBattleVerdict(bar), cx, footY + BATTLE_CHIP_Y, barWidth - 6);
