@@ -1290,9 +1290,6 @@ const FP_COLS_MAX = 4;
 const FP_FLOW_LOOKBACK_KEY = 'fpFlowLookback';
 const FP_FLOW_LOOKBACK_OPTIONS = [8, 16, 24, 32, 48, 64];
 const FP_FLOW_LOOKBACK_DEFAULT = 32;
-const FP_ENTRY_WINDOW_KEY = 'fpEntryWindow';
-const FP_ENTRY_WINDOW_OPTIONS = [10, 16, 25, 32, 48, 64];
-const FP_ENTRY_WINDOW_DEFAULT = 25;
 
 function readFpCols() {
   const n = Number(localStorage.getItem(FP_COLS_KEY));
@@ -1305,13 +1302,6 @@ function readFpFlowLookback() {
   if (!Number.isFinite(n)) return FP_FLOW_LOOKBACK_DEFAULT;
   const rounded = Math.round(n);
   return FP_FLOW_LOOKBACK_OPTIONS.includes(rounded) ? rounded : FP_FLOW_LOOKBACK_DEFAULT;
-}
-
-function readFpEntryWindow() {
-  const n = Number(localStorage.getItem(FP_ENTRY_WINDOW_KEY));
-  if (!Number.isFinite(n)) return FP_ENTRY_WINDOW_DEFAULT;
-  const rounded = Math.round(n);
-  return FP_ENTRY_WINDOW_OPTIONS.includes(rounded) ? rounded : FP_ENTRY_WINDOW_DEFAULT;
 }
 
 // Whole-app zoom (same effect as browser Cmd/Ctrl +/-), so the denser layout
@@ -1406,7 +1396,6 @@ function applyDisMode(mode = fpDisMode) {
 
 let fpColsPerRow = readFpCols();
 let fpFlowLookback = readFpFlowLookback();
-let fpEntryWindow = readFpEntryWindow();
 
 function applyFpCols(cols = fpColsPerRow) {
   const n = Math.min(FP_COLS_MAX, Math.max(FP_COLS_MIN, Math.round(Number(cols)) || 1));
@@ -1417,17 +1406,6 @@ function applyFpCols(cols = fpColsPerRow) {
   const select = document.getElementById('fp-cols-select');
   if (select && select.value !== String(n)) select.value = String(n);
   resizeAllFpViews();
-}
-
-function applyFpEntryWindow(n = fpEntryWindow) {
-  const rounded = Math.round(Number(n));
-  fpEntryWindow = FP_ENTRY_WINDOW_OPTIONS.includes(rounded)
-    ? rounded
-    : FP_ENTRY_WINDOW_DEFAULT;
-  localStorage.setItem(FP_ENTRY_WINDOW_KEY, String(fpEntryWindow));
-  const select = document.getElementById('fp-entry-window-select');
-  if (select && select.value !== String(fpEntryWindow)) select.value = String(fpEntryWindow);
-  for (const sym of fpViews.keys()) drawFootprint(sym);
 }
 
 function applyFpFlowLookback(n = fpFlowLookback) {
@@ -1968,9 +1946,6 @@ function initChart() {
     document.getElementById('fp-flow-lookback-select')?.addEventListener('change', (e) => {
       applyFpFlowLookback(e.target.value);
     });
-    document.getElementById('fp-entry-window-select')?.addEventListener('change', (e) => {
-      applyFpEntryWindow(e.target.value);
-    });
     document.getElementById('fp-delta-progress-select')?.addEventListener('change', (e) => {
       applyDeltaProgressMode(e.target.value);
     });
@@ -1980,7 +1955,6 @@ function initChart() {
       applyLevelEventOpts({ ...fpLevelEventOpts, [input.dataset.le]: input.checked });
     });
     applyFpFlowLookback(fpFlowLookback);
-    applyFpEntryWindow(fpEntryWindow);
     applyDeltaProgressMode(fpDeltaProgressMode);
     applyLevelEventOpts(fpLevelEventOpts);
   }
@@ -4798,6 +4772,17 @@ function formatCloseVsPrev(ratio) {
   return `${sign}${abs.toFixed(digits)}%`;
 }
 
+/** Price only: this close versus the previous close. Flat prints NONE. */
+function priceSideWon(close, prevClose) {
+  const ratio = closeVsPrevRatio(close, prevClose);
+  if (ratio == null) return null;
+  if (Math.abs(ratio) < 0.00005) {
+    return { text: 'NONE', short: 'NONE', color: '#94a3b8', ratio };
+  }
+  if (ratio > 0) return { text: 'BUY WON', short: 'BUY', color: '#22c55e', ratio };
+  return { text: 'SELL WON', short: 'SELL', color: '#ef4444', ratio };
+}
+
 const DELTA_PROGRESS_CFG = {
   deltaLookback: 50,
   minHistory: 20,
@@ -5879,12 +5864,6 @@ function drawFootprint(symbol = selectedSymbol) {
   const bookByTime = bookMarks(bars, nowBucket);
   const trapByTime = trapMarks(bars, nowBucket);
   const levelByTime = levelMarks(bars, nowBucket);
-  const entryByTime = attachLiveFuelContext(
-    symbol,
-    filterEntryMarksToWindow(entryMarks(bars, nowBucket, deltaProgress), bars, nowBucket, fpEntryWindow),
-    bars,
-    nowBucket,
-  );
 
   for (let i = 0; i < visible.length; i++) {
     const bar = visible[i];
@@ -6072,23 +6051,26 @@ function drawFootprint(symbol = selectedSymbol) {
           footCtx.fillStyle = '#64748b';
           footCtx.fillText('Δ —', cx, footY + 44, barWidth - 2);
         }
-        const prevBar = startIdx + i > 0 ? bars[startIdx + i - 1] : null;
-        const closeNow = liveEdge ? livePx : bar.close;
-        const vsPrev = closeVsPrevRatio(closeNow, prevBar?.close);
-        footCtx.font = '600 10px JetBrains Mono, monospace';
-        footCtx.fillStyle = vsPrev == null || Math.abs(vsPrev) < 0.00005 ? '#94a3b8' : vsPrev > 0 ? '#86efac' : '#fca5a5';
-        footCtx.fillText(vsPrev == null ? '—' : `vs ${formatCloseVsPrev(vsPrev)}`, cx, footY + 60, barWidth - 2);
-        if (vsPrev != null) {
-          const prevPx = Number(prevBar.close);
-          view.footHits.push({
-            x0: cx - barWidth / 2,
-            x1: cx + barWidth / 2,
-            y0: footY + 52,
-            y1: footY + 68,
-            tip: `Close versus the previous close\n${fmtPriceAxis(prevPx)} → ${fmtPriceAxis(closeNow)}\n${formatCloseVsPrev(vsPrev)}`,
-          });
-        }
         footCtx.globalAlpha = 1;
+      }
+
+      const prevBar = startIdx + i > 0 ? bars[startIdx + i - 1] : null;
+      const closeNow = liveEdge ? livePx : bar.close;
+      const won = priceSideWon(closeNow, prevBar?.close);
+      if (won) {
+        const prevPx = Number(prevBar.close);
+        const wonHit = drawCouldntLabel(footCtx, {
+          text: won.text,
+          short: won.text,
+          color: won.color,
+          tip: [
+            'Close versus the previous close. Price only.',
+            `${fmtPriceAxis(prevPx)} → ${fmtPriceAxis(closeNow)}`,
+            formatCloseVsPrev(won.ratio),
+            won.text,
+          ].join('\n'),
+        }, cx, footY + 60, barWidth - 4);
+        if (wonHit) view.footHits.push(wonHit);
       }
 
       const verdictHit = drawBarBattleVerdict(footCtx, barBattleVerdict(bar), cx, footY + BATTLE_CHIP_Y, barWidth - 6);
@@ -6117,19 +6099,13 @@ function drawFootprint(symbol = selectedSymbol) {
       const effortHit = drawCouldntLabel(ctx, effortFail, cx, y, barWidth - 4);
       if (effortHit) view.microHits.push(effortHit);
     }
-    const entry = entryByTime.get(bar.time);
-    if (entry) {
-      const y = Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (effortFail ? 52 : couldnt ? 34 : 16)));
-      const entryHit = drawCouldntLabel(ctx, entry, cx, y, barWidth - 4);
-      if (entryHit) view.microHits.push(entryHit);
-    }
     const levelStory = trapByTime.get(bar.time) || levelStoryLabel(bars, startIdx + i);
     const levelMark = levelByTime.get(bar.time);
     if (levelMark) {
       const atLow = levelMark.kind === 'FLOOR' || levelMark.kind === 'FAIL_DOWN';
       const y = atLow
         ? Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.low) + (levelStory ? 34 : 16)))
-        : Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (entry ? 70 : effortFail ? 52 : couldnt ? 34 : 16)));
+        : Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (effortFail ? 52 : couldnt ? 34 : 16)));
       const levelHit = drawCouldntLabel(ctx, levelMark, cx, y, barWidth - 4);
       if (levelHit) view.microHits.push(levelHit);
     }
@@ -6828,109 +6804,8 @@ function pushFpAlert(alert) {
   publishFpAlert(alert);
 }
 
-const ENTRY_SEEN_KEY = 'fpEntryAlerts';
-/**
- * BUY/SELL 1–8 entry rules live in src/entry-signal (bundled into client.bundle.js),
- * so the chart, the alerts and scripts/backtest-entries.ts all run the same code.
- */
-const ENTRY_PRIOR_BARS = window.OrderFlowClient?.ENTRY_PRIOR_BARS ?? 6;
-const ENTRY_DETAIL = window.OrderFlowClient?.ENTRY_DETAIL ?? {};
-
-/** Closed candles the entry script would have taken. The number is the state. */
-function entryMarks(bars, liveTime, progress) {
-  const impl = window.OrderFlowClient?.entryMarks;
-  if (!impl || !bars?.length) return new Map();
-  const rows = progress || annotateDeltaProgress(bars, { lastIsLive: bars[bars.length - 1]?.time === liveTime });
-  return impl(bars, liveTime, rows);
-}
-
-/** Keep BUY/SELL 1–8 marks on the last N closed candles. Each mark still reads the 6 candles before it. */
-function filterEntryMarksToWindow(marks, bars, liveTime, windowSize = fpEntryWindow) {
-  if (!marks?.size || !bars?.length) return new Map();
-  let last = bars.length - 1;
-  if (liveTime != null && bars[last]?.time === liveTime) last -= 1;
-  if (last < 0) return new Map();
-  const start = Math.max(0, last - Math.max(1, windowSize) + 1);
-  const from = bars[start]?.time;
-  if (from == null) return new Map();
-  const out = new Map();
-  for (const [time, mark] of marks) {
-    if (time >= from) out.set(time, mark);
-  }
-  return out;
-}
-
-/** Live fuel lead, for the newest state only. Older candles never stored this. */
-function fuelImbalanceLine(symbol) {
-  const summary = summaries[symbol];
-  const fuel = summary?.windows?.['1m']?.marketFuel ?? summary?.windows?.['10s']?.marketFuel ?? null;
-  if (!fuel || !Number.isFinite(fuel.fuelImbalance)) return '';
-  const imb = Math.round(fuel.fuelImbalance);
-  const dir = imb >= 8 ? 'BUY' : imb <= -8 ? 'SELL' : 'BALANCED';
-  return `Fuel now ${imb > 0 ? '+' : ''}${imb} ${dir}`;
-}
-
-function attachLiveFuelContext(symbol, marks, bars, liveTime) {
-  const line = fuelImbalanceLine(symbol);
-  if (!line || !marks?.size || !bars?.length) return marks;
-  let index = bars.length - 1;
-  if (liveTime != null && bars[index]?.time === liveTime) index -= 1;
-  if (index < 0) return marks;
-  const mark = marks.get(bars[index].time);
-  if (!mark) return marks;
-  marks.set(bars[index].time, { ...mark, tip: `${mark.tip}\n${line}` });
-  return marks;
-}
-
-function entryAlreadySent(id) {
-  try {
-    const raw = JSON.parse(sessionStorage.getItem(ENTRY_SEEN_KEY) || '[]');
-    return Array.isArray(raw) && raw.includes(id);
-  } catch {
-    return false;
-  }
-}
-
-function markEntrySent(id) {
-  try {
-    const raw = JSON.parse(sessionStorage.getItem(ENTRY_SEEN_KEY) || '[]');
-    const next = Array.isArray(raw) ? raw : [];
-    next.push(id);
-    sessionStorage.setItem(ENTRY_SEEN_KEY, JSON.stringify(next.slice(-200)));
-  } catch { /* ignore */ }
-}
-
-function evaluateSymbolAlerts(symbol) {
-  for (const tf of ALERT_TF_MINUTES) evaluateSymbolAlertsOnTf(symbol, tf);
-}
-
-function evaluateSymbolAlertsOnTf(symbol, tfMinutes) {
-  const bars = alertBarsForSymbol(symbol, tfMinutes);
-  if (bars.length < 8) return;
-  const liveTime = fpCandleTime(Date.now(), tfMinutes);
-  const lastIsLive = bars[bars.length - 1]?.time === liveTime;
-  const progress = annotateDeltaProgress(bars, { lastIsLive });
-  const index = lastIsLive ? bars.length - 2 : bars.length - 1;
-  if (index < ENTRY_PRIOR_BARS) return;
-  const signal = entryMarks(bars, liveTime, progress).get(bars[index].time);
-  if (!signal) return;
-
-  const bar = bars[index];
-  const id = `${symbol}-${signal.side}-${tfMinutes}-${bar.time}`;
-  if (entryAlreadySent(id) || !canFireAlert(id, 12 * 60 * 60 * 1000)) return;
-  markEntrySent(id);
-  const word = signal.side === 'buy' ? 'BUY' : 'SELL';
-  const fuel = fuelImbalanceLine(symbol);
-  pushFpAlert({
-    id,
-    symbol,
-    kind: word,
-    side: signal.side,
-    title: `${alertLabel(symbol)} · ${word}`,
-    detail: `${tfShort(tfMinutes)} · ${ENTRY_DETAIL[signal.state]}${fuel ? ` · ${fuel}` : ''}`,
-    at: Date.now(),
-  });
-}
+/** Buy/sell position states are off the chart and do not raise alerts. */
+function evaluateSymbolAlerts() {}
 
 function setupAlertUi() {
   if (alertUiBound) return;
