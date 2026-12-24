@@ -1361,8 +1361,8 @@ function applyStermMode(mode = fpStermMode) {
 const FP_DIS_KEY = 'fpDisMode';
 const FP_DIS_CONFIG_KEY = 'fpDisConfig';
 const FP_DIS_MODES = ['OFF', 'STRICT', 'NORMAL', 'LOOSE', 'RAW'];
-/** Footer strip for BD / SD / DB under each candle. */
-const DIS_FOOT_H = 50;
+/** Extra footer room so the BD / SD / DB row under the delta labels never clips. */
+const DIS_FOOT_H = 12;
 let fpDisMode = (() => {
   const v = localStorage.getItem(FP_DIS_KEY);
   return FP_DIS_MODES.includes(v) ? v : 'NORMAL';
@@ -5844,6 +5844,7 @@ function drawFootprint(symbol = selectedSymbol) {
   view.stermHits = [];
   view.disHits = [];
   const disRun = runDisagreement(symbol, bars, nowBucket, livePx);
+  const disFootRow = { top: 0, items: [] };
   const lie = runLevelEvents(symbol, bars, {
     lastIsLive: lastIsLive && endIdx === bars.length,
   });
@@ -6053,8 +6054,9 @@ function drawFootprint(symbol = selectedSymbol) {
       const deltaHit = drawDeltaProgressLabels(footCtx, deltaByTime.get(bar.time), cx, footY, barWidth - 2);
       if (deltaHit?.tip) view.footHits.push(deltaHit);
       if (disRun) {
-        const disHit = drawDisagreementSummary(footCtx, disCandle, cx, footY + fpBaseBottomPad() + 2, barWidth - 2);
-        if (disHit?.tip) view.footHits.push(disHit);
+        // Drawn after the loop on one shared row, right under the lowest label above it.
+        disFootRow.top = Math.max(disFootRow.top, deltaHit?.y1 ?? 0, footY + BOOK_LABEL_Y + 10);
+        disFootRow.items.push({ c: disCandle, cx, w: barWidth - 2 });
       }
     }
     const couldnt = couldntByTime.get(bar.time);
@@ -6083,6 +6085,14 @@ function drawFootprint(symbol = selectedSymbol) {
       const y = Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.low) + 16));
       const levelHit = drawCouldntLabel(ctx, levelStory, cx, y, barWidth - 4);
       if (levelHit) view.microHits.push(levelHit);
+    }
+  }
+
+  if (footCtx && disFootRow.items.length) {
+    const y0 = disFootRow.top + 6;
+    for (const it of disFootRow.items) {
+      const disHit = drawDisagreementSummary(footCtx, it.c, it.cx, y0, it.w);
+      if (disHit?.tip) view.footHits.push(disHit);
     }
   }
 
