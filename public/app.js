@@ -2634,14 +2634,6 @@ function trendCantFollowMarks(bars, liveTime, progress) {
   return new Map((marks ?? []).map((mark) => [mark.time, mark]));
 }
 
-/** S TRAP / B TRAP from the same six-candle trend. A sweep without that trend stays unlabeled. */
-function trapMarks(bars, liveTime) {
-  const impl = window.OrderFlowClient?.trapMarks;
-  if (!impl || !bars?.length) return new Map();
-  const rows = annotateDeltaProgress(bars, { lastIsLive: bars[bars.length - 1]?.time === liveTime });
-  return impl(bars, liveTime, rows);
-}
-
 /** Weak, normal, or strong support on sell effort. Weak, normal, or strong resistance on buy effort. */
 function bookMarks(bars, liveTime) {
   const impl = window.OrderFlowClient?.bookMarks;
@@ -2918,7 +2910,6 @@ function absorptionReversalKind(bar) {
 
 /**
  * Absorption at a level: aggressive flow is absorbed while price is at the prior swing.
- * S TRAP / B TRAP come from the entry script, on the trend side's sweep.
  */
 function levelStoryLabel(bars, index) {
   if (index < 1) return null;
@@ -5852,7 +5843,6 @@ function drawFootprint(symbol = selectedSymbol) {
   const couldntByTime = couldntMarks(bars, nowBucket);
   const effortFailByTime = trendCantFollowMarks(bars, nowBucket, deltaProgress);
   const bookByTime = bookMarks(bars, nowBucket);
-  const trapByTime = trapMarks(bars, nowBucket);
   const levelByTime = levelMarks(bars, nowBucket);
 
   for (let i = 0; i < visible.length; i++) {
@@ -6071,8 +6061,10 @@ function drawFootprint(symbol = selectedSymbol) {
       const effortHit = drawCouldntLabel(ctx, effortFail, cx, y, barWidth - 4);
       if (effortHit) view.microHits.push(effortHit);
     }
-    const levelStory = trapByTime.get(bar.time) || levelStoryLabel(bars, startIdx + i);
-    const levelMark = levelByTime.get(bar.time);
+    const levelStory = levelStoryLabel(bars, startIdx + i);
+    // FAIL ↑ / FAIL ↓ level marks are not drawn; FLOOR / CEIL still are.
+    const rawLevelMark = levelByTime.get(bar.time);
+    const levelMark = rawLevelMark && rawLevelMark.kind !== 'FAIL_UP' && rawLevelMark.kind !== 'FAIL_DOWN' ? rawLevelMark : null;
     if (levelMark) {
       const atLow = levelMark.kind === 'FLOOR' || levelMark.kind === 'FAIL_DOWN';
       const y = atLow
