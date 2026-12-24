@@ -2611,40 +2611,9 @@ function battleVerdictLabel(v, dense) {
   return { text: `${arrow} ${side.power}% ${who}`, color: out.color };
 }
 
-/**
- * SELLERS CAN'T / BUYERS CAN'T from the same 6-candle trend the entry states use.
- * The mark is that side's effort failing to reach a price response:
- * sell effort that does not print a lower close, buy effort that does not print a higher close.
- * A real response (progress at least half an ATR with the effort) is not a can't.
- */
-function couldntMarks(bars, liveTime) {
-  const impl = window.OrderFlowClient?.couldntMarks;
-  if (!impl || !bars?.length) return new Map();
-  const rows = annotateDeltaProgress(bars, { lastIsLive: bars[bars.length - 1]?.time === liveTime });
-  return impl(bars, liveTime, rows);
-}
-
-/** S FAIL = downtrend sell effort failed. B FAIL = uptrend buy effort failed. Not a setup. Closed candles only. */
-function trendCantFollowMarks(bars, liveTime, progress) {
-  const impl = window.OrderFlowClient?.trendCantFollowMarks;
-  if (!impl || !bars?.length) return new Map();
-  const lastIsLive = bars[bars.length - 1]?.time === liveTime;
-  const rows = progress ?? annotateDeltaProgress(bars, { lastIsLive });
-  const marks = impl(bars, { lastIsLive, progress: rows });
-  return new Map((marks ?? []).map((mark) => [mark.time, mark]));
-}
-
 /** Weak, normal, or strong support on sell effort. Weak, normal, or strong resistance on buy effort. */
 function bookMarks(bars, liveTime) {
   const impl = window.OrderFlowClient?.bookMarks;
-  if (!impl || !bars?.length) return new Map();
-  const rows = annotateDeltaProgress(bars, { lastIsLive: bars[bars.length - 1]?.time === liveTime });
-  return impl(bars, liveTime, rows);
-}
-
-/** Floor, ceiling, and the failure of that level. Same rule as the entry states. */
-function levelMarks(bars, liveTime) {
-  const impl = window.OrderFlowClient?.levelMarks;
   if (!impl || !bars?.length) return new Map();
   const rows = annotateDeltaProgress(bars, { lastIsLive: bars[bars.length - 1]?.time === liveTime });
   return impl(bars, liveTime, rows);
@@ -5840,10 +5809,7 @@ function drawFootprint(symbol = selectedSymbol) {
     lastIsLive: lastIsLive && endIdx === bars.length,
   });
   const frByTime = buildFrByConfirmTime(lie);
-  const couldntByTime = couldntMarks(bars, nowBucket);
-  const effortFailByTime = trendCantFollowMarks(bars, nowBucket, deltaProgress);
   const bookByTime = bookMarks(bars, nowBucket);
-  const levelByTime = levelMarks(bars, nowBucket);
 
   for (let i = 0; i < visible.length; i++) {
     const bar = visible[i];
@@ -6049,30 +6015,7 @@ function drawFootprint(symbol = selectedSymbol) {
         disFootRow.items.push({ c: disCandle, cx, w: barWidth - 2 });
       }
     }
-    const couldnt = couldntByTime.get(bar.time);
-    if (couldnt) {
-      const y = Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - 14));
-      const couldntHit = drawCouldntLabel(ctx, couldnt, cx, y, barWidth - 4);
-      if (couldntHit) view.microHits.push(couldntHit);
-    }
-    const effortFail = effortFailByTime.get(bar.time);
-    if (effortFail) {
-      const y = Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (couldnt ? 34 : 14)));
-      const effortHit = drawCouldntLabel(ctx, effortFail, cx, y, barWidth - 4);
-      if (effortHit) view.microHits.push(effortHit);
-    }
     const levelStory = levelStoryLabel(bars, startIdx + i);
-    // FAIL ↑ / FAIL ↓ level marks are not drawn; FLOOR / CEIL still are.
-    const rawLevelMark = levelByTime.get(bar.time);
-    const levelMark = rawLevelMark && rawLevelMark.kind !== 'FAIL_UP' && rawLevelMark.kind !== 'FAIL_DOWN' ? rawLevelMark : null;
-    if (levelMark) {
-      const atLow = levelMark.kind === 'FLOOR' || levelMark.kind === 'FAIL_DOWN';
-      const y = atLow
-        ? Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.low) + (levelStory ? 34 : 16)))
-        : Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.high) - (effortFail ? 52 : couldnt ? 34 : 16)));
-      const levelHit = drawCouldntLabel(ctx, levelMark, cx, y, barWidth - 4);
-      if (levelHit) view.microHits.push(levelHit);
-    }
     if (levelStory) {
       const y = Math.min(topPad + chartH - 10, Math.max(topPad + 14, yForPrice(bar.low) + 16));
       const levelHit = drawCouldntLabel(ctx, levelStory, cx, y, barWidth - 4);
