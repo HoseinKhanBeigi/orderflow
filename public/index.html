@@ -135,16 +135,6 @@
                 <option value="64">64</option>
               </select>
             </label>
-            <details class="level-events-ctrl" id="level-events-ctrl">
-              <summary title="Failed breaks and reclaims at structural levels">Fail / Reclaim</summary>
-              <div class="level-events-menu">
-                <label><input type="checkbox" data-le="failed" checked /> Show Failed Breaks</label>
-                <label><input type="checkbox" data-le="reclaim" checked /> Show Reclaims</label>
-                <label><input type="checkbox" data-le="lines" /> Show Event Lines</label>
-                <label><input type="checkbox" data-le="forming" /> Show Forming Events</label>
-                <label><input type="checkbox" data-le="confirmedOnly" checked /> Show Confirmed Only</label>
-              </div>
-            </details>
             <div class="chart-tf-tabs" id="chart-ex-tabs">
               <button class="chart-tf-tab active" data-ex="all" type="button">All</button>
               <button class="chart-tf-tab" data-ex="binance" type="button">Binance</button>
@@ -202,12 +192,10 @@
       <span class="legend-item fp-withdraw" title="Under each candle: Bid ✕ / Ask ✕ = share of cancelled (pulled) liquidity on that bar">Candle Bid✕ / Ask✕ %</span>
       <span class="legend-item fp-dist">Distribution at highs</span>
       <span class="legend-item fp-hunt">Stop hunt</span>
-      <span class="legend-item fp-fail">FAIL ↑↓ failed break</span>
-      <span class="legend-item fp-rec">REC ↑↓ reclaim</span>
     </div>
   </footer>
 
   <script src="/client.bundle.js?v=price-side-won-v1"></script>
-  <script src="/app.js?v=no-cant-level-v1" type="module"></script>
+  <script src="/app.js?v=no-fail-reclaim-v1" type="module"></script>
 </body>
 </html>
