@@ -2644,14 +2644,6 @@ function battleVerdictLabel(v, dense) {
   return { text: `${arrow} ${side.power}% ${who}`, color: out.color };
 }
 
-/** Weak, normal, or strong support on sell effort. Weak, normal, or strong resistance on buy effort. */
-function bookMarks(bars, liveTime) {
-  const impl = window.OrderFlowClient?.bookMarks;
-  if (!impl || !bars?.length) return new Map();
-  const rows = annotateDeltaProgress(bars, { lastIsLive: bars[bars.length - 1]?.time === liveTime });
-  return impl(bars, liveTime, rows);
-}
-
 function battleVerdictTip(v) {
   const word = (o) => BATTLE_OUTCOME_TEXT[o].full.toLowerCase();
   const stronger = v.stronger === 'EVEN' ? 'pair (within ' + BATTLE_EVEN_GAP_PCT + '%)' : v.stronger === 'UP' ? 'upside' : 'downside';
@@ -3420,25 +3412,6 @@ const LOCATION_LABEL_SHORT = {
   BELOW_SWING_LOW: 'BELOW SL',
 };
 
-const LOCATION_LABEL_COMPACT = {
-  ABOVE_SUPPORT: 'ABV SUP',
-  NEAR_SUPPORT: 'NR SUP',
-  AT_SUPPORT: 'AT SUP',
-  INSIDE_SUPPORT: 'IN SUP',
-  BELOW_SUPPORT: 'BLW SUP',
-  BELOW_RESISTANCE: 'BLW RES',
-  NEAR_RESISTANCE: 'NR RES',
-  AT_RESISTANCE: 'AT RES',
-  INSIDE_RESISTANCE: 'IN RES',
-  ABOVE_RESISTANCE: 'ABV RES',
-  BETWEEN_LEVELS: 'BETWEEN',
-  AT_SWING_HIGH: 'AT SH',
-  NEAR_SWING_HIGH: 'NR SH',
-  ABOVE_SWING_HIGH: 'ABV SH',
-  AT_SWING_LOW: 'AT SL',
-  NEAR_SWING_LOW: 'NR SL',
-  BELOW_SWING_LOW: 'BLW SL',
-};
 
 const LOCATION_PRIORITY = {
   INSIDE_SUPPORT: 100,
@@ -3611,161 +3584,6 @@ function annotateBarsPrimaryMicro(bars, flowByTime, { lastIsLive = false } = {})
     }
   }
   return out;
-}
-
-/** Ultra-short secondary codes so they fit a candle column without clipping. */
-function microShortCompact(label, short) {
-  switch (label) {
-    case 'MOVE_UP': return 'M↑';
-    case 'MOVE_DOWN': return 'M↓';
-    case 'CONT_UP': return 'C↑';
-    case 'CONT_DOWN': return 'C↓';
-    case 'BUYER_NO_PROGRESS': return 'B NP';
-    case 'SELLER_NO_PROGRESS': return 'S NP';
-    case 'REJECT_UP': return 'RJ↑';
-    case 'REJECT_DOWN': return 'RJ↓';
-    case 'ACCEPT_UP': return 'AC↑';
-    case 'ACCEPT_DOWN': return 'AC↓';
-    default: return short;
-  }
-}
-
-function microSecColor(label) {
-  if (label === 'ACCEPT_UP') return '#5eead4';
-  if (label === 'ACCEPT_DOWN') return '#f87171';
-  if (label.endsWith('_UP') || label === 'BUYER_NO_PROGRESS') return '#86efac';
-  if (label.endsWith('_DOWN') || label === 'SELLER_NO_PROGRESS') return '#fca5a5';
-  return '#cbd5e1';
-}
-
-/**
- * Clean stacked labels (earlier readable style):
- *   PRIMARY
- *   secondary secondary
- *   LOCATION
- * No per-candle boxes, no PRIMARY·SECONDARY mash that clips letters.
- */
-/** Labels kept off the chart: BUY / SELL EFF and BUYER / SELLER NP. */
-const HIDDEN_TOP_PRIMARY = new Set(['BUY EFF', 'SELL EFF']);
-const HIDDEN_TOP_SECONDARY = new Set(['BUYER_NO_PROGRESS', 'SELLER_NO_PROGRESS']);
-
-function drawCandleTopLabels(ctx, ann, cx, maxW) {
-  const rawPrimary = ann?.primaryShort || '';
-  const primary = HIDDEN_TOP_PRIMARY.has(rawPrimary.replace(/\?/g, '').trim()) ? '' : rawPrimary;
-  const locationRaw = ann?.locationShort || '';
-  if (!ann) return null;
-  const visibleSecs = (ann?.secondary || []).filter((sec) => !HIDDEN_TOP_SECONDARY.has(sec.label));
-  if (!primary && !visibleSecs.length && !locationRaw) return null;
-
-  const colW = Math.max(40, maxW);
-  const textW = colW - 2;
-  const veryNarrow = colW < 52;
-  const narrow = colW < 72;
-
-  const allSecs = visibleSecs;
-  const keep = veryNarrow ? 1 : 2;
-  let secs = allSecs.slice(0, keep);
-  const secTexts = secs.map((s) => ({
-    label: s.label,
-    text: (narrow || veryNarrow) ? microShortCompact(s.label, s.short) : s.short,
-    color: microSecColor(s.label),
-  }));
-
-  const location = locationRaw
-    ? (narrow ? (LOCATION_LABEL_COMPACT[ann?.locationLabel] || locationRaw) : locationRaw)
-    : '';
-
-  const y1 = 15;
-  const y2 = 30;
-  const y3 = 44;
-  const bottom = location
-    ? (secTexts.length ? y3 + 8 : y2 + 8)
-    : (secTexts.length ? y2 + 8 : y1 + 8);
-
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-
-  const paint = (text, y, font, color, alpha = 1) => {
-    if (!text) return true;
-    ctx.font = font;
-    if (ctx.measureText(text).width > textW + 4) return false;
-    ctx.globalAlpha = alpha;
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.82)';
-    ctx.strokeText(text, cx, y);
-    ctx.fillStyle = color;
-    ctx.fillText(text, cx, y);
-    ctx.globalAlpha = 1;
-    return true;
-  };
-
-  if (primary) {
-    const ok = paint(
-      primary,
-      y1,
-      '700 14px Inter, system-ui, sans-serif',
-      ann?.primaryColor || '#e6edf3',
-      ann?.provisional ? 0.7 : 1,
-    );
-    if (ok === false) {
-      paint(
-        primary,
-        y1,
-        '700 12px Inter, system-ui, sans-serif',
-        ann?.primaryColor || '#e6edf3',
-        ann?.provisional ? 0.7 : 1,
-      );
-    }
-  }
-
-  if (secTexts.length) {
-    ctx.font = '600 12px Inter, system-ui, sans-serif';
-    const gap = 6;
-    const widths = secTexts.map((s) => ctx.measureText(s.text).width);
-    let total = widths.reduce((a, b) => a + b, 0) + gap * (secTexts.length - 1);
-    while (total > textW && secTexts.length > 1) {
-      secTexts.pop();
-      widths.pop();
-      total = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, secTexts.length - 1);
-    }
-    if (secTexts.length && total <= textW + 18) {
-      let x = cx - total / 2;
-      secTexts.forEach((s, i) => {
-        const tw = widths[i];
-        const tx = x + tw / 2;
-        ctx.font = veryNarrow ? '700 10px Inter, system-ui, sans-serif' : '600 12px Inter, system-ui, sans-serif';
-        ctx.globalAlpha = ann?.provisional ? 0.62 : 0.92;
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.82)';
-        ctx.strokeText(s.text, tx, y2);
-        ctx.fillStyle = s.color;
-        ctx.fillText(s.text, tx, y2);
-        ctx.globalAlpha = 1;
-        x += tw + gap;
-      });
-    }
-  }
-
-  if (location) {
-    paint(
-      location,
-      secTexts.length ? y3 : y2,
-      '600 11px Inter, system-ui, sans-serif',
-      '#9aa4b2',
-      ann?.provisional ? 0.6 : 0.9,
-    );
-  }
-
-  ctx.restore();
-  return {
-    x0: cx - colW / 2,
-    x1: cx + colW / 2,
-    y0: 4,
-    y1: bottom,
-    tip: ann?.tip || '',
-  };
 }
 
 const BATTLE_CHIP_Y = 82;
@@ -4072,34 +3890,7 @@ function patternStoreKey(symbol, tf = chartTfMinutes, exchange = selectedExchang
   return historyKey(symbol, tf, exchange);
 }
 
-function patternMarkersFor(symbol) {
-  return fpPatternStore[patternStoreKey(symbol)]?.markers ?? [];
-}
 
-function drawPatternBadge(ctx, marker, cx, y) {
-  const text = patternFullName(marker);
-  if (!text) return { x: cx - 16, y: y - 10, w: 32, h: 18 };
-  const confirmed = marker.status === 'CONFIRMED';
-  const forming = marker.status === 'FORMING' || marker.status === 'PREVIEW';
-  const color = marker.direction === 'BULLISH' ? '#4ade80' : marker.direction === 'BEARISH' ? '#fb923c' : '#94a3b8';
-  ctx.save();
-  ctx.font = '600 10px Inter, system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const w = Math.min(148, Math.max(72, Math.ceil(ctx.measureText(text).width) + 10));
-  const h = 16;
-  const x = cx - w / 2;
-  ctx.globalAlpha = confirmed ? 1 : forming ? 0.88 : 0.6;
-  ctx.fillStyle = '#0d1117';
-  ctx.fillRect(x, y - h / 2, w, h);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(x + 0.5, y - h / 2 + 0.5, w - 1, h - 1);
-  ctx.fillStyle = color;
-  ctx.fillText(text, cx, y + 0.5, w - 8);
-  ctx.restore();
-  return { x, y: y - h / 2, w, h };
-}
 
 function placePatternTip(tip, event) {
   tip.style.position = 'fixed';
@@ -5644,10 +5435,6 @@ function drawFootprint(symbol = selectedSymbol) {
     timeCtx.lineTo(tW, tH - 0.5);
     timeCtx.stroke();
   }
-  const patternByTime = new Map();
-  for (const marker of patternMarkersFor(symbol)) {
-    if (marker?.t != null) patternByTime.set(marker.t, marker);
-  }
 
   const flowMetrics = annotateBarsDisplacementCvd(bars, {
     lastIsLive: lastIsLive && endIdx === bars.length,
@@ -5668,7 +5455,6 @@ function drawFootprint(symbol = selectedSymbol) {
   const disFootRow = { top: 0, items: [] };
   const ctxRun = runMarketContext(symbol, bars, nowBucket, livePx);
   const ctxItems = [];
-  const bookByTime = bookMarks(bars, nowBucket);
 
   for (let i = 0; i < visible.length; i++) {
     const bar = visible[i];
@@ -5678,14 +5464,7 @@ function drawFootprint(symbol = selectedSymbol) {
     const half = cellW / 2;
     const cx = x + barWidth / 2;
     const isLiveBar = lastIsLive && i === visible.length - 1;
-    const microAnn = microByTime.get(bar.time);
-    const topHit = drawCandleTopLabels(ctx, microAnn, cx, barWidth - 4);
-    if (topHit?.tip) view.microHits.push(topHit);
-    const marker = patternByTime.get(bar.time);
-    if (marker) {
-      const hit = drawPatternBadge(ctx, marker, cx, 58);
-      view.patternHits.push({ ...hit, marker });
-    }
+    // No labels above the candles (primary / secondary / location labels and pattern badges are not drawn).
     const poc = levels.reduce((best, lv) => (lv.buy + lv.sell > best.vol ? { vol: lv.buy + lv.sell, price: lv.price } : best), { vol: 0, price: 0 });
 
     ctx.fillStyle = '#12171f';
@@ -5846,11 +5625,6 @@ function drawFootprint(symbol = selectedSymbol) {
 
       const verdictHit = drawBarBattleVerdict(footCtx, barBattleVerdict(bar), cx, footY + BATTLE_CHIP_Y, barWidth - 6);
       if (verdictHit) view.footHits.push(verdictHit);
-      const book = bookByTime.get(bar.time);
-      if (book) {
-        const bookHit = drawCouldntLabel(footCtx, book, cx, footY + BOOK_LABEL_Y, barWidth - 4);
-        if (bookHit) view.footHits.push(bookHit);
-      }
       const deltaHit = drawDeltaProgressLabels(footCtx, deltaByTime.get(bar.time), cx, footY, barWidth - 2);
       if (deltaHit?.tip) view.footHits.push(deltaHit);
       // Drawn after the loop on one shared row, right under the lowest label above it.
