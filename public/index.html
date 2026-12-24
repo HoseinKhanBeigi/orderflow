@@ -124,6 +124,13 @@
                 <option value="RAW">Raw</option>
               </select>
             </label>
+            <label class="chart-symbol-picker" for="fp-ctx-select" title="Market context labels under each candle: VC = volume-centre migration and close vs volume centre (ATR), RET = territory kept of the reference move and the opposing effort, last line = sequential pattern and its state over 5 candles. Hover for the numbers. Descriptive only, not a signal.">
+              Ctx
+              <select id="fp-ctx-select" aria-label="Market context labels">
+                <option value="OFF">Off</option>
+                <option value="ON">On</option>
+              </select>
+            </label>
             <label class="chart-symbol-picker" for="fp-flow-lookback-select" title="How many candles to use for Seller/Buyer abs and Support/Resist con %">
               Abs/Cons
               <select id="fp-flow-lookback-select" aria-label="Absorption and consumption lookback candles">
@@ -196,6 +203,6 @@
   </footer>
 
   <script src="/client.bundle.js?v=price-side-won-v1"></script>
-  <script src="/app.js?v=no-fail-reclaim-v1" type="module"></script>
+  <script src="/app.js?v=no-sze-eff-bp-v1" type="module"></script>
 </body>
 </html>

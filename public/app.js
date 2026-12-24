@@ -1,5 +1,6 @@
 import { StermEngine, transitionForecasts, spatialRatio, MEM } from './sterm.js?v=sterm-v1';
 import { DisagreementTracker, classifyDisagreementBoxes, resolveDisagreementConfig, DISAGREEMENT_PRESETS } from './disagreement.js?v=dis-v1';
+import { MarketContextTracker, contextPanel, resolveMarketContextConfig } from './market-context.js?v=ctx-v3';
 const _noopEl = {
   textContent: '',
   innerHTML: '',
@@ -1394,6 +1395,41 @@ function applyDisMode(mode = fpDisMode) {
   scheduleDraw();
 }
 
+// Market context labels (src/footprint/market-context.ts → public/market-context.js).
+// Fine-tune with a JSON override in localStorage 'fpCtxConfig', e.g. {"expansionBodyAtr":1.5,"retainMin":0.6}.
+const FP_CTX_KEY = 'fpCtxMode';
+const FP_CTX_CONFIG_KEY = 'fpCtxConfig';
+/** Footer room for the three context label lines. */
+const CTX_FOOT_H = 46;
+let fpCtxMode = localStorage.getItem(FP_CTX_KEY) === 'ON' ? 'ON' : 'OFF';
+const ctxTrackers = new Map();
+
+function ctxConfig() {
+  let override = {};
+  try {
+    override = JSON.parse(localStorage.getItem(FP_CTX_CONFIG_KEY) || '{}') || {};
+  } catch {
+    override = {};
+  }
+  // Box thresholds follow the Dis preset so BD / SD here match the BD / SD row.
+  const disagreement = fpDisMode === 'OFF' ? {} : (DISAGREEMENT_PRESETS[fpDisMode] ?? {});
+  try {
+    return resolveMarketContextConfig({ ...override, disagreement: { ...disagreement, ...(override.disagreement || {}) } });
+  } catch (err) {
+    console.warn(`Ignoring ${FP_CTX_CONFIG_KEY}:`, err?.message ?? err);
+    return resolveMarketContextConfig({ disagreement });
+  }
+}
+
+function applyCtxMode(mode = fpCtxMode) {
+  fpCtxMode = mode === 'ON' ? 'ON' : 'OFF';
+  localStorage.setItem(FP_CTX_KEY, fpCtxMode);
+  const select = document.getElementById('fp-ctx-select');
+  if (select && select.value !== fpCtxMode) select.value = fpCtxMode;
+  resizeAllFpViews();
+  scheduleDraw();
+}
+
 let fpColsPerRow = readFpCols();
 let fpFlowLookback = readFpFlowLookback();
 
@@ -1697,8 +1733,8 @@ function fpBaseBottomPad(mode = fpDeltaProgressMode) {
   return 286;
 }
 
-function fpBottomPad(mode = fpDeltaProgressMode, dis = fpDisMode) {
-  return fpBaseBottomPad(mode) + (dis === 'OFF' ? 0 : DIS_FOOT_H);
+function fpBottomPad(mode = fpDeltaProgressMode, dis = fpDisMode, ctxMode = fpCtxMode) {
+  return fpBaseBottomPad(mode) + (dis === 'OFF' ? 0 : DIS_FOOT_H) + (ctxMode === 'ON' ? CTX_FOOT_H : 0);
 }
 
 function mountCanvas(canvas, cssW, cssH) {
@@ -1939,6 +1975,10 @@ function initChart() {
       applyDisMode(e.target.value);
     });
     applyDisMode();
+    document.getElementById('fp-ctx-select')?.addEventListener('change', (e) => {
+      applyCtxMode(e.target.value);
+    });
+    applyCtxMode();
     document.getElementById('fp-cols-select')?.addEventListener('change', (e) => {
       applyFpCols(e.target.value);
     });
@@ -3605,18 +3645,24 @@ function microSecColor(label) {
  *   LOCATION
  * No per-candle boxes, no PRIMARY·SECONDARY mash that clips letters.
  */
+/** Labels kept off the chart: BUY / SELL EFF and BUYER / SELLER NP. */
+const HIDDEN_TOP_PRIMARY = new Set(['BUY EFF', 'SELL EFF']);
+const HIDDEN_TOP_SECONDARY = new Set(['BUYER_NO_PROGRESS', 'SELLER_NO_PROGRESS']);
+
 function drawCandleTopLabels(ctx, ann, cx, maxW) {
-  const primary = ann?.primaryShort || '';
+  const rawPrimary = ann?.primaryShort || '';
+  const primary = HIDDEN_TOP_PRIMARY.has(rawPrimary.replace(/\?/g, '').trim()) ? '' : rawPrimary;
   const locationRaw = ann?.locationShort || '';
   if (!ann) return null;
-  if (!primary && !(ann?.secondary || []).length && !locationRaw) return null;
+  const visibleSecs = (ann?.secondary || []).filter((sec) => !HIDDEN_TOP_SECONDARY.has(sec.label));
+  if (!primary && !visibleSecs.length && !locationRaw) return null;
 
   const colW = Math.max(40, maxW);
   const textW = colW - 2;
   const veryNarrow = colW < 52;
   const narrow = colW < 72;
 
-  const allSecs = ann?.secondary || [];
+  const allSecs = visibleSecs;
   const keep = veryNarrow ? 1 : 2;
   let secs = allSecs.slice(0, keep);
   const secTexts = secs.map((s) => ({
@@ -4415,13 +4461,6 @@ function annotateBarsDisplacementCvd(bars, { lastIsLive = false, resetMode = CVD
   return out;
 }
 
-function formatDispBp(bps) {
-  if (!Number.isFinite(bps)) return '0 bp';
-  const sign = bps > 0 ? '+' : bps < 0 ? '−' : '';
-  const abs = Math.abs(bps);
-  return `${sign}${abs >= 10 ? abs.toFixed(0) : abs.toFixed(1)} bp`;
-}
-
 /** Close versus the previous candle's close, as a share of that close. */
 function closeVsPrevRatio(close, prevClose) {
   const c = Number(close);
@@ -4836,15 +4875,6 @@ function deltaProgressRows(result, mode, dense) {
   const progress = result.directionalProgressATR == null
     ? null
     : `PROG ${result.directionalProgressATR < 0 ? '−' : ''}${Math.abs(result.directionalProgressATR).toFixed(2)} ATR`;
-  const effort = result.effortResultState === 'BUYER_NO_PROGRESS'
-    ? (dense ? 'B NP' : 'BUYER NP')
-    : result.effortResultState === 'SELLER_NO_PROGRESS'
-      ? (dense ? 'S NP' : 'SELLER NP')
-      : result.effortResultState === 'BUYERS_EFFECTIVE'
-        ? (dense ? 'B EFF' : 'BUY EFF')
-        : result.effortResultState === 'SELLERS_EFFECTIVE'
-          ? (dense ? 'S EFF' : 'SELL EFF')
-          : null;
   const tip = [
     'DELTA / PROGRESS',
     result.incomplete ? 'Live candle (provisional)' : 'Completed candle',
@@ -4864,9 +4894,6 @@ function deltaProgressRows(result, mode, dense) {
     'No-progress is not a long or short, and not absorption by itself.',
   ].join('\n');
   const rows = [];
-  const sizeEffort = result.bodyEffortRatio == null || !Number.isFinite(result.bodyEffortRatio)
-    ? null
-    : (dense ? `SE ${result.bodyEffortRatio.toFixed(2)}` : `SZ/E ${result.bodyEffortRatio.toFixed(2)}`);
   if (mode === 'EFFORT_RESPONSE') {
     if (strengthWord) {
       const side = result.deltaSide === 'BUY' ? (dense ? 'B ' : 'BUY ') : result.deltaSide === 'SELL' ? (dense ? 'S ' : 'SELL ') : '';
@@ -4882,7 +4909,6 @@ function deltaProgressRows(result, mode, dense) {
             ? (dense ? 'AGST' : 'AGAINST')
             : null;
     if (response) rows.push({ key: 'response', text: `${dense ? 'R' : 'RESPONSE'} ${response}`, priority: 90, tip });
-    if (sizeEffort) rows.push({ key: 'sizeEffort', text: sizeEffort, priority: 85, tip });
     const er = result.effortResponseState === 'LOW'
       ? (dense ? 'ER L' : 'E/R LOW')
       : result.effortResponseState === 'NORMAL'
@@ -4906,7 +4932,6 @@ function deltaProgressRows(result, mode, dense) {
     return rows;
   }
   if (mode === 'COMPACT') {
-    if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
     if (ratio) rows.push({ key: 'ratio', text: ratio, priority: 80, tip });
     if (!dense && strength && (result.deltaStrengthState === 'STRONG' || result.deltaStrengthState === 'EXTREME')) {
       rows.push({ key: 'strength', text: strength, priority: 60, tip });
@@ -4917,10 +4942,8 @@ function deltaProgressRows(result, mode, dense) {
     }
     if (ratio) rows.push({ key: 'ratio', text: ratio, priority: 90, tip });
     if (progress && !dense) rows.push({ key: 'progress', text: progress, priority: 50, tip });
-    if (sizeEffort && !dense) rows.push({ key: 'sizeEffort', text: sizeEffort, priority: 55, tip });
-    if (effort) rows.push({ key: 'effort', text: effort, priority: 100, tip });
   }
-  const order = { strength: 0, ratio: 1, progress: 2, sizeEffort: 3, effort: 4 };
+  const order = { strength: 0, ratio: 1, progress: 2 };
   return rows.sort((a, b) => b.priority - a.priority).slice(0, dense ? 2 : 5).sort((a, b) => order[a.key] - order[b.key]);
 }
 
@@ -4937,7 +4960,7 @@ function drawDeltaProgressLabels(ctx, result, cx, footY, maxW) {
   rows.forEach((row) => {
     // ΔR (and strength) — larger / heavier; other rows stay compact
     const isDeltaMetric = row.key === 'ratio' || row.key === 'strength';
-    const isEffortResponse = row.key === 'effortLevel' || row.key === 'response' || row.key === 'sizeEffort' || row.key === 'effortResponse' || row.key === 'responseEffort';
+    const isEffortResponse = row.key === 'effortLevel' || row.key === 'response' || row.key === 'effortResponse' || row.key === 'responseEffort';
     const fontPx = isDeltaMetric ? (dense ? 13 : 15) : isEffortResponse ? (dense ? 10 : 11) : (dense ? 8 : 9);
     const fontWt = isDeltaMetric ? 800 : isEffortResponse ? 700 : 600;
     const lineH = isDeltaMetric ? DELTA_LABEL_LINE_H + 5 : isEffortResponse ? DELTA_LABEL_LINE_H + 3 : DELTA_LABEL_LINE_H;
@@ -4946,9 +4969,7 @@ function drawDeltaProgressLabels(ctx, result, cx, footY, maxW) {
     yCursor += lineH;
     top = top == null ? y - 7 : top;
     bottom = y + 7;
-    const color = row.key === 'sizeEffort'
-      ? '#93c5fd'
-      : row.key === 'effortResponse'
+    const color = row.key === 'effortResponse'
       ? (result.effortResponseState === 'LOW' ? '#86efac'
         : result.effortResponseState === 'HIGH' || result.effortResponseState === 'AGAINST' ? '#fca5a5'
           : result.effortResponseState === 'NORMAL' ? '#fbbf24'
@@ -4958,9 +4979,7 @@ function drawDeltaProgressLabels(ctx, result, cx, footY, maxW) {
           : result.responseEffortState === 'LOW' || result.responseEffortState === 'AGAINST' ? '#fca5a5'
             : result.responseEffortState === 'NORMAL' ? '#fbbf24'
               : '#94a3b8')
-      : row.key === 'effort'
-        ? (row.text.includes('NP') ? '#fbbf24' : row.text.startsWith('S') || row.text.startsWith('SELL') ? '#fca5a5' : '#86efac')
-        : row.key === 'progress' || row.key === 'response'
+      : row.key === 'progress' || row.key === 'response'
           ? (result.directionalProgressATR < 0 ? '#fca5a5' : result.priceProgressState === 'LOW_PROGRESS' ? '#fbbf24' : '#86efac')
           : result.deltaSide === 'SELL' || (result.deltaRatioPercent ?? 0) < 0
             ? '#fca5a5'
@@ -5334,6 +5353,145 @@ function drawDisagreementSummary(ctx, c, cx, y0, maxW) {
   return { x0: cx - maxW / 2, x1: cx + maxW / 2, y0: y0, y1: y1 + 33, tip: disCandleTip(c) };
 }
 
+/* ─────────── Market context labels (descriptive; not a signal) ─────────── */
+
+function runMarketContext(symbol, bars, nowBucket, livePx) {
+  if (fpCtxMode !== 'ON' || !bars.length) return null;
+  const config = ctxConfig();
+  const key = `${symbol}|${chartTfMinutes}|${selectedExchange}|${footprintMarket()}|${JSON.stringify(config)}`;
+  let tracker = ctxTrackers.get(key);
+  if (!tracker) {
+    for (const k of ctxTrackers.keys()) if (k.startsWith(`${symbol}|`)) ctxTrackers.delete(k);
+    tracker = new MarketContextTracker(config);
+    ctxTrackers.set(key, tracker);
+  }
+  const lastIsLive = bars[bars.length - 1]?.time === nowBucket;
+  const rows = tracker.update(bars, { lastIsLive, liveClose: lastIsLive && livePx ? livePx : null });
+  return { config, byTime: new Map(rows.map((r) => [r.time, r])) };
+}
+
+const CTX_STATE_SHORT = {
+  STRENGTHENING: 'STR ↑',
+  PERSISTENT: 'PERS',
+  EMERGING: 'EMRG',
+  WEAKENING: 'WEAK',
+  REVERSING: 'REV',
+  CONFLICTING: 'CONFL',
+  ISOLATED: 'ISO',
+  INSUFFICIENT_DATA: 'N/A',
+  NONE: '—',
+};
+const CTX_STATE_COLOR = {
+  STRENGTHENING: '#86efac',
+  PERSISTENT: '#a7f3d0',
+  EMERGING: '#fde68a',
+  WEAKENING: '#fdba74',
+  REVERSING: '#fca5a5',
+  CONFLICTING: '#c4b5fd',
+  ISOLATED: '#cbd5e1',
+};
+
+function ctxNum(v, d = 2) {
+  return disSigned(v, d);
+}
+
+function ctxPx(v) {
+  return v == null || !Number.isFinite(v) ? '—' : fmtPriceAxis(v);
+}
+
+function ctxRef(t) {
+  if (!t) return '  none (no move above the minimum displacement yet)';
+  const dir = t.direction > 0 ? 'bullish' : 'bearish';
+  return `  ${dir} ${ctxPx(t.origin)} → ${ctxPx(t.destination)} (ref ${fmtFpCandleLabel(t.refTime, chartTfMinutes)}, ${t.barsSince} bar${t.barsSince === 1 ? '' : 's'} ago)\n` +
+    `  retained ${disPct(t.retention)} · lost ${disPct(t.retracement)} · change ${t.retentionChange == null ? '—' : disPct(t.retentionChange)}\n` +
+    `  opposing ${fmtVolShort(t.opposingEffort)} (${t.opposingLevel ?? '—'}${t.opposingPct == null ? '' : `, p${Math.round(t.opposingPct)}`}) · cum ${fmtVolShort(t.cumOpposing)} vs supporting ${fmtVolShort(t.cumSupporting)}\n` +
+    `  lowest retention ${disPct(t.minRetention)}${t.originErased ? ' · ORIGIN ERASED' : ''} · failed erase attempts ${t.failedEraseAttempts}`;
+}
+
+function ctxTip(r, cfg) {
+  const p = contextPanel(r, cfg);
+  const s = r.spatial;
+  const d = s.distribution;
+  const dom = (label, b) => (b ? `${label} ${ctxPx(b.price)} (close ${b.close}${b.tieCount > 1 ? `, tie ×${b.tieCount}` : ''})` : `${label} —`);
+  const lines = [
+    `Market context${r.provisional ? ' · PROVISIONAL (updates until close)' : ' · frozen at close'}`,
+    `VOLUME MIGRATION: ${p.volumeMigration ?? '—'}`,
+    `TERRITORY RETAINED: ${disPct(p.territoryRetained)}${p.territoryMethod ? ` (${p.territoryMethod === 'EXPANSION' ? 'last expansion' : 'previous candle'})` : ''}`,
+    `OPPOSING EFFORT: ${p.opposingEffort ?? '—'}`,
+    `DISAGREEMENT: ${p.disagreement ?? '—'}`,
+    `PERSISTENCE: ${p.persistence ? `${p.persistence.matching} / ${p.persistence.valid}` : '—'}`,
+    `CONTEXT: ${p.context ?? 'provisional'}${p.pattern ? ` · ${p.pattern}` : ''}`,
+    '',
+    `Spatial (ATR ${ctxPx(r.atr)})`,
+    `  centres: vol ${ctxPx(s.volumeCenter)} · buy ${ctxPx(s.buyCenter)} · sell ${ctxPx(s.sellCenter)} · |Δ| ${ctxPx(s.effortCenter)}`,
+    `  close vs vol ${ctxNum(s.closeVsVolumeCenter)} · buy ${ctxNum(s.closeVsBuyCenter)} · sell ${ctxNum(s.closeVsSellCenter)} · |Δ| ${ctxNum(s.closeVsEffortCenter)} ATR`,
+    `  buy − sell centre ${ctxNum(s.buySellSeparation)} ATR`,
+    `  buys above close ${disPct(d.buyAbovePct)} · inside ${disPct(d.buyInsidePct)} · below ${disPct(d.buyBelowPct)}`,
+    `  sells above close ${disPct(d.sellAbovePct)} · inside ${disPct(d.sellInsidePct)} · below ${disPct(d.sellBelowPct)}`,
+    `  migration ATR: vol ${ctxNum(s.volumeMigrationAtr)} · buy ${ctxNum(s.buyMigrationAtr)} · sell ${ctxNum(s.sellMigrationAtr)} · |Δ| ${ctxNum(s.effortMigrationAtr)}`,
+    `  ${dom('POC', s.dominant.poc)} · ${dom('max |Δ|', s.dominant.maxAbsDelta)}`,
+    `  ${dom('max buy', s.dominant.maxBuy)} · ${dom('max sell', s.dominant.maxSell)}`,
+    `  ${dom('top BD', s.dominant.strongestBuyDisagreement)} · ${dom('top SD', s.dominant.strongestSellDisagreement)}`,
+    'Territory · last expansion',
+    ctxRef(r.territory.expansion),
+    'Territory · previous candle',
+    ctxRef(r.territory.previous),
+    `Structure: Δclose ${ctxNum(r.structure.structuralResponseAtr)} ATR · body ${ctxNum(r.structure.internalResponseAtr)} ATR` +
+      `${r.structure.acceptedAbove ? ' · closed above prev high' : r.structure.acceptedBelow ? ' · closed below prev low' : ''}` +
+      `${r.structure.failedBreakUp ? ' · wick-only break up' : ''}${r.structure.failedBreakDown ? ' · wick-only break down' : ''}`,
+  ];
+  const seq = r.sequence;
+  if (seq?.headline) {
+    const pat = seq.patterns[seq.headline.id];
+    lines.push('', `Pattern ${seq.headline.id} · ${pat.name} · ${pat.transition} · windows full ${pat.windowAgreement.full}/${pat.windowAgreement.evaluated}`);
+    for (const [n, w] of Object.entries(pat.windows)) {
+      const marks = w.conditions.map((c) => `${c.status === 'MATCH' ? '✓' : c.status === 'CONTRA' ? '✗' : c.status === 'NA' ? '·' : '~'} ${c.text}`).join(' | ');
+      lines.push(`  ${n}: ${w.state} · ${w.matchingCandles}/${w.validCandles} candles · run ${w.run}${marks ? `\n     ${marks}` : ''}`);
+    }
+  }
+  lines.push('Descriptive only: not a prediction or a trade signal.');
+  return lines.join('\n');
+}
+
+function drawContextLabels(ctx, r, cfg, cx, y0, maxW) {
+  if (!r) return null;
+  const p = contextPanel(r, cfg);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.globalAlpha = r.provisional ? 0.65 : 0.95;
+  ctx.font = '700 11px JetBrains Mono, monospace';
+
+  const vs = r.spatial.closeVsVolumeCenter;
+  const arrow = p.volumeMigration === 'UP' ? '▲' : p.volumeMigration === 'DOWN' ? '▼' : p.volumeMigration === 'STABLE' ? '=' : '';
+  ctx.fillStyle = vs == null ? '#94a3b8' : vs > 0 ? '#86efac' : vs < 0 ? '#fca5a5' : '#cbd5e1';
+  ctx.fillText(`VC${arrow} ${ctxNum(vs, 1)}`, cx, y0 + 7, maxW);
+
+  const ref = r.territory.expansion ?? r.territory.previous;
+  const ret = ref?.retention;
+  ctx.fillStyle = ret == null ? '#94a3b8' : ret >= 1 ? '#86efac' : ret >= 0.5 ? '#d0d7e2' : ret >= 0 ? '#fdba74' : '#fca5a5';
+  const opp = p.opposingEffort ? ` ${p.opposingEffort[0]}` : '';
+  const dir = ref ? (ref.direction > 0 ? '▲' : '▼') : '';
+  ctx.fillText(ref ? `${dir}RET ${disPct(ret)}${opp}` : 'RET —', cx, y0 + 21, maxW);
+
+  ctx.font = '700 10px JetBrains Mono, monospace';
+  if (r.provisional) {
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('CTX LIVE', cx, y0 + 35, maxW);
+  } else {
+    const head = r.sequence?.headline;
+    if (r.sequence?.context === 'CONFLICTING') {
+      ctx.fillStyle = CTX_STATE_COLOR.CONFLICTING;
+      ctx.fillText('BULL × BEAR CONFL', cx, y0 + 35, maxW);
+    } else {
+      ctx.fillStyle = head ? (CTX_STATE_COLOR[head.state] ?? '#cbd5e1') : '#64748b';
+      ctx.fillText(head ? `${head.short} ${CTX_STATE_SHORT[head.state]}` : 'CTX —', cx, y0 + 35, maxW);
+    }
+  }
+  ctx.restore();
+  return { x0: cx - maxW / 2, x1: cx + maxW / 2, y0, y1: y0 + 42, tip: ctxTip(r, cfg) };
+}
+
 function drawFootprint(symbol = selectedSymbol) {
   const view = fpViews.get(symbol);
   if (!view?.ctx || !view.canvas) return;
@@ -5512,6 +5670,8 @@ function drawFootprint(symbol = selectedSymbol) {
   view.disHits = [];
   const disRun = runDisagreement(symbol, bars, nowBucket, livePx);
   const disFootRow = { top: 0, items: [] };
+  const ctxRun = runMarketContext(symbol, bars, nowBucket, livePx);
+  const ctxItems = [];
   const bookByTime = bookMarks(bars, nowBucket);
 
   for (let i = 0; i < visible.length; i++) {
@@ -5675,17 +5835,6 @@ function drawFootprint(symbol = selectedSymbol) {
         footCtx.textAlign = 'center';
         footCtx.globalAlpha = metrics.incomplete ? 0.65 : 0.92;
 
-        const dispColor =
-          metrics.displacementBps > 0 ? '#86efac'
-            : metrics.displacementBps < 0 ? '#fca5a5'
-              : '#94a3b8';
-        footCtx.font = '600 10px JetBrains Mono, monospace';
-        footCtx.fillStyle = dispColor;
-        const dispLabel = metrics.incomplete
-          ? `${formatDispBp(metrics.displacementBps)} · LIVE`
-          : formatDispBp(metrics.displacementBps);
-        footCtx.fillText(dispLabel, cx, footY + 28, barWidth - 2);
-
         const hasFlow = metrics.dataQuality !== 'UNAVAILABLE';
         footCtx.font = '800 16px JetBrains Mono, monospace';
         if (hasFlow) {
@@ -5708,11 +5857,10 @@ function drawFootprint(symbol = selectedSymbol) {
       }
       const deltaHit = drawDeltaProgressLabels(footCtx, deltaByTime.get(bar.time), cx, footY, barWidth - 2);
       if (deltaHit?.tip) view.footHits.push(deltaHit);
-      if (disRun) {
-        // Drawn after the loop on one shared row, right under the lowest label above it.
-        disFootRow.top = Math.max(disFootRow.top, deltaHit?.y1 ?? 0, footY + BOOK_LABEL_Y + 10);
-        disFootRow.items.push({ c: disCandle, cx, w: barWidth - 2 });
-      }
+      // Drawn after the loop on one shared row, right under the lowest label above it.
+      disFootRow.top = Math.max(disFootRow.top, deltaHit?.y1 ?? 0, footY + BOOK_LABEL_Y + 10);
+      if (disRun) disFootRow.items.push({ c: disCandle, cx, w: barWidth - 2 });
+      if (ctxRun) ctxItems.push({ r: ctxRun.byTime.get(bar.time) ?? null, cx, w: barWidth - 2 });
     }
     const levelStory = levelStoryLabel(bars, startIdx + i);
     if (levelStory) {
@@ -5727,6 +5875,14 @@ function drawFootprint(symbol = selectedSymbol) {
     for (const it of disFootRow.items) {
       const disHit = drawDisagreementSummary(footCtx, it.c, it.cx, y0, it.w);
       if (disHit?.tip) view.footHits.push(disHit);
+    }
+  }
+  if (footCtx && ctxItems.length) {
+    // Under the BD / SD / DB rows when they are on, else straight under the delta labels.
+    const y0 = disFootRow.top + 6 + (disFootRow.items.length ? 44 : 0);
+    for (const it of ctxItems) {
+      const hit = drawContextLabels(footCtx, it.r, ctxRun.config, it.cx, y0, it.w);
+      if (hit?.tip) view.footHits.push(hit);
     }
   }
 

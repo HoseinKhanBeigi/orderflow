@@ -32,12 +32,13 @@ export async function buildClient(watch = false): Promise<void> {
     },
   };
 
-  // STERM research layer and effort–response disagreement as small ES modules that public/app.js imports.
+  // STERM research layer, effort–response disagreement and market context as small ES modules that public/app.js imports.
   const stermOptions: esbuild.BuildOptions = {
     absWorkingDir: root,
     entryPoints: {
       sterm: join(root, 'src/footprint/sterm.ts'),
       disagreement: join(root, 'src/footprint/disagreement.ts'),
+      'market-context': join(root, 'src/footprint/market-context.ts'),
     },
     outdir: join(root, 'public'),
     bundle: true,

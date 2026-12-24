@@ -7,3 +7,4 @@ export * from './displacement-cvd.js';
 export * from './delta-progress.js';
 export * from './sterm.js';
 export * from './disagreement.js';
+export * from './market-context.js';
