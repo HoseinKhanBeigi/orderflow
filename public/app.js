@@ -4872,9 +4872,6 @@ function deltaProgressRows(result, mode, dense) {
   const ratio = result.deltaRatioPercent == null
     ? null
     : `ΔR ${result.deltaRatioPercent > 0 ? '+' : result.deltaRatioPercent < 0 ? '−' : ''}${Math.abs(result.deltaRatioPercent).toFixed(0)}%`;
-  const progress = result.directionalProgressATR == null
-    ? null
-    : `PROG ${result.directionalProgressATR < 0 ? '−' : ''}${Math.abs(result.directionalProgressATR).toFixed(2)} ATR`;
   const tip = [
     'DELTA / PROGRESS',
     result.incomplete ? 'Live candle (provisional)' : 'Completed candle',
@@ -4941,9 +4938,8 @@ function deltaProgressRows(result, mode, dense) {
       rows.push({ key: 'strength', text: strength, priority: 70, tip });
     }
     if (ratio) rows.push({ key: 'ratio', text: ratio, priority: 90, tip });
-    if (progress && !dense) rows.push({ key: 'progress', text: progress, priority: 50, tip });
   }
-  const order = { strength: 0, ratio: 1, progress: 2 };
+  const order = { strength: 0, ratio: 1 };
   return rows.sort((a, b) => b.priority - a.priority).slice(0, dense ? 2 : 5).sort((a, b) => order[a.key] - order[b.key]);
 }
 
