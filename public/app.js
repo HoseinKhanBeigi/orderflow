@@ -1,4 +1,5 @@
 import { StermEngine, transitionForecasts, spatialRatio, MEM } from './sterm.js?v=sterm-v1';
+import { DisagreementTracker, classifyDisagreementBoxes, resolveDisagreementConfig, DISAGREEMENT_PRESETS } from './disagreement.js?v=dis-v1';
 const _noopEl = {
   textContent: '',
   innerHTML: '',
@@ -1364,6 +1365,45 @@ function applyStermMode(mode = fpStermMode) {
   scheduleDraw();
 }
 
+// Effort–response disagreement (src/footprint/disagreement.ts → public/disagreement.js).
+// Threshold preset from the "Dis" select; fine-tune with a JSON override in
+// localStorage 'fpDisConfig', e.g. {"minImbalance":0.3,"distanceScale":6}.
+const FP_DIS_KEY = 'fpDisMode';
+const FP_DIS_CONFIG_KEY = 'fpDisConfig';
+const FP_DIS_MODES = ['OFF', 'STRICT', 'NORMAL', 'LOOSE', 'RAW'];
+/** Footer strip for BD / SD / DB under each candle. */
+const DIS_FOOT_H = 50;
+let fpDisMode = (() => {
+  const v = localStorage.getItem(FP_DIS_KEY);
+  return FP_DIS_MODES.includes(v) ? v : 'NORMAL';
+})();
+const disTrackers = new Map();
+
+function disConfig(mode = fpDisMode) {
+  const preset = DISAGREEMENT_PRESETS[mode] ?? {};
+  let override = {};
+  try {
+    override = JSON.parse(localStorage.getItem(FP_DIS_CONFIG_KEY) || '{}') || {};
+  } catch {
+    override = {};
+  }
+  try {
+    return resolveDisagreementConfig({ ...preset, ...override });
+  } catch (err) {
+    console.warn(`Ignoring ${FP_DIS_CONFIG_KEY}:`, err?.message ?? err);
+    return resolveDisagreementConfig(preset);
+  }
+}
+
+function applyDisMode(mode = fpDisMode) {
+  fpDisMode = FP_DIS_MODES.includes(mode) ? mode : 'NORMAL';
+  localStorage.setItem(FP_DIS_KEY, fpDisMode);
+  const select = document.getElementById('fp-dis-select');
+  if (select && select.value !== fpDisMode) select.value = fpDisMode;
+  resizeAllFpViews();
+  scheduleDraw();
+}
+
 let fpColsPerRow = readFpCols();
 let fpFlowLookback = readFpFlowLookback();
 let fpEntryWindow = readFpEntryWindow();
@@ -1673,10 +1713,14 @@ function snapChartToLive() {
   scheduleDraw();
 }
 
-function fpBottomPad(mode = fpDeltaProgressMode) {
+function fpBaseBottomPad(mode = fpDeltaProgressMode) {
   if (mode === 'OFF') return 220;
   if (mode === 'EFFORT_RESPONSE') return 320;
   return 286;
+}
+
+function fpBottomPad(mode = fpDeltaProgressMode, dis = fpDisMode) {
+  return fpBaseBottomPad(mode) + (dis === 'OFF' ? 0 : DIS_FOOT_H);
 }
 
 function mountCanvas(canvas, cssW, cssH) {
@@ -1914,6 +1958,10 @@ function initChart() {
       applyStermMode(e.target.value);
     });
     applyStermMode();
+    document.getElementById('fp-dis-select')?.addEventListener('change', (e) => {
+      applyDisMode(e.target.value);
+    });
+    applyDisMode();
     document.getElementById('fp-cols-select')?.addEventListener('change', (e) => {
       applyFpCols(e.target.value);
     });
@@ -4405,6 +4453,13 @@ function showPatternTip(symbol, event) {
   }
   const hit = (view.patternHits ?? []).find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h);
   if (!hit?.marker) {
+    const disHit = (view.disHits ?? []).find((h) => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
+    if (disHit?.tip) {
+      tip.classList.remove('hidden');
+      tip.innerHTML = `<pre style="margin:0;white-space:pre-wrap;font:11px JetBrains Mono,monospace">${escapeHtml(disHit.tip)}</pre>`;
+      placePatternTip(tip, event);
+      return;
+    }
     const stHit = (view.stermHits ?? []).find((h) => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
     if (stHit?.tip) {
       tip.classList.remove('hidden');
@@ -5452,6 +5507,191 @@ function drawStermColumn(ctx, view, run, idx, g) {
   ctx.restore();
 }
 
+/* ─────────── Effort–response disagreement (descriptive; not a signal) ─────────── */
+
+const DIS_RGB = { BD: [251, 146, 60], SD: [34, 211, 238] }; // orange = buying, cyan = selling
+const DIS_LABEL = {
+  BUY_AGREEMENT: 'BUY AGREEMENT',
+  BUY_DISAGREEMENT: 'BUY DISAGREEMENT',
+  SELL_AGREEMENT: 'SELL AGREEMENT',
+  SELL_DISAGREEMENT: 'SELL DISAGREEMENT',
+  UNRESOLVED: 'UNRESOLVED',
+  BALANCED: 'BALANCED',
+};
+const DIS_GLOBAL_LABEL = {
+  GLOBAL_BUY_DISAGREEMENT: 'G BUY DIS',
+  GLOBAL_SELL_DISAGREEMENT: 'G SELL DIS',
+  GLOBAL_AGREEMENT: 'G AGREE',
+  NEUTRAL: 'G NEUTRAL',
+};
+
+function disRgba(rgb, a) {
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a.toFixed(3)})`;
+}
+
+function disPct(v) {
+  return v == null || !Number.isFinite(v) ? '—' : `${Math.round(v * 100)}%`;
+}
+
+function disSigned(v, d = 2) {
+  if (v == null || !Number.isFinite(v)) return '—';
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}`;
+}
+
+function disVol(v) {
+  return `${v < 0 ? '−' : v > 0 ? '+' : ''}${fmtVolShort(Math.abs(v))}`;
+}
+
+/** Tracker per chart; completed candles are frozen inside it. */
+function runDisagreement(symbol, bars, nowBucket, livePx) {
+  if (fpDisMode === 'OFF' || !bars.length) return null;
+  const config = disConfig();
+  const key = `${symbol}|${chartTfMinutes}|${selectedExchange}|${footprintMarket()}|${fpDisMode}|${JSON.stringify(config)}`;
+  let tracker = disTrackers.get(key);
+  if (!tracker) {
+    for (const k of disTrackers.keys()) if (k.startsWith(`${symbol}|`)) disTrackers.delete(k);
+    tracker = new DisagreementTracker(config);
+    disTrackers.set(key, tracker);
+  }
+  // Liveness from the clock, not from the pan position, so a forming candle is never frozen.
+  const lastIsLive = bars[bars.length - 1]?.time === nowBucket;
+  const rows = tracker.update(bars, { lastIsLive, liveClose: lastIsLive && livePx ? livePx : null });
+  return { config, byTime: new Map(rows.map((r) => [r.time, r])) };
+}
+
+function disBoxTip(b, provisional) {
+  const posText = b.position === 'ABOVE' ? 'closed ABOVE the box' : b.position === 'BELOW' ? 'closed BELOW the box' : 'closed INSIDE the box';
+  const ok = (v) => (v ? '✓' : '✗');
+  const isDis = b.classification === 'BUY_DISAGREEMENT' || b.classification === 'SELL_DISAGREEMENT';
+  return `${DIS_LABEL[b.classification]}${provisional ? ' · PROVISIONAL (candle still forming)' : ''}\n` +
+    `box ${fmtPriceAxis(b.low)} – ${fmtPriceAxis(b.high)}\n` +
+    `bid ${fmtVolShort(b.bid)} · ask ${fmtVolShort(b.ask)} · Δ ${disVol(b.delta)}\n` +
+    `effort E ${disSigned(b.effort)}\n` +
+    `${posText} · R ${disSigned(b.responseTicks, 1)} ticks (tick ${fmtPriceAxis(b.tick)})\n` +
+    `strength ${b.strength.toFixed(4)} = |E| ${b.imbalanceStrength.toFixed(2)} × vol ${(b.volumeWeight * 100).toFixed(1)}% × dist ${b.distanceWeight.toFixed(2)}\n` +
+    `filters: vol ${ok(b.passes.volume)} share ${ok(b.passes.volumeShare)} imbalance ${ok(b.passes.imbalance)} response ${ok(b.passes.response)}` +
+    `${b.marker ? ` → ${b.marker}` : isDis ? ' → below marker threshold' : ''}\n` +
+    'Executed aggressive volume vs the close. Not absorption, trapped traders or a direction call.';
+}
+
+/**
+ * BD on the outer edge of the ask half, SD on the outer edge of the bid half.
+ * Bid/ask numbers hug the centre line, so the edges stay clear of them.
+ */
+function drawDisagreementMarkers(ctx, view, boxes, g) {
+  const { cellX, cellW, half, rh, yForPrice, topPad, chartH, provisional } = g;
+  ctx.save();
+  for (const b of boxes) {
+    const y = yForPrice(b.price);
+    if (y < topPad || y > topPad + chartH) continue;
+    view.disHits.push({ x0: cellX, x1: cellX + cellW, y0: y - rh / 2, y1: y + rh / 2, tip: disBoxTip(b, provisional) });
+    if (!b.marker) continue;
+    const rgb = DIS_RGB[b.marker];
+    const alpha = (0.35 + 0.65 * b.intensity) * (provisional ? 0.75 : 1);
+    const onAsk = b.marker === 'BD';
+    const boxX = onAsk ? cellX + half + 1 : cellX + 1;
+    const boxW = onAsk ? cellW - half - 2 : half - 2;
+    const stripeW = 3;
+    const stripeX = onAsk ? boxX + boxW - stripeW : boxX;
+    const top = y - rh / 2 + 0.5;
+    const h = Math.max(1, rh - 1);
+    if (provisional) {
+      ctx.strokeStyle = disRgba(rgb, alpha);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.strokeRect(stripeX + 0.5, top + 0.5, stripeW - 1, Math.max(1, h - 1));
+      ctx.setLineDash([]);
+    } else {
+      ctx.fillStyle = disRgba(rgb, alpha);
+      ctx.fillRect(stripeX, top, stripeW, h);
+    }
+
+    // Tag only where it fits beside the volume number (same font as drawFpCellText).
+    if (rh < 9) continue;
+    const fs = Math.min(12, Math.max(9, Math.floor(rh * 0.72)));
+    ctx.font = `700 ${fs}px JetBrains Mono, monospace`;
+    const numW = Math.min(boxW - 6, ctx.measureText(fmtVolShort(onAsk ? b.ask : b.bid)).width);
+    const tagFs = Math.min(9, Math.max(7, Math.floor(rh * 0.6)));
+    ctx.font = `800 ${tagFs}px JetBrains Mono, monospace`;
+    const tagW = ctx.measureText(b.marker).width;
+    const free = boxW - 3 - numW - stripeW - 2;
+    if (free < tagW + 2) continue;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = onAsk ? 'right' : 'left';
+    const tx = onAsk ? stripeX - 1.5 : stripeX + stripeW + 1.5;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+    ctx.strokeText(b.marker, tx, y + 0.5);
+    ctx.fillStyle = disRgba(rgb, Math.min(1, alpha + 0.15));
+    ctx.fillText(b.marker, tx, y + 0.5);
+  }
+  ctx.restore();
+}
+
+function disWindowLine(n, w) {
+  if (!w) return `  ${n}: not enough completed candles`;
+  const tr = (t) => (t === 'INCREASING' ? '↑' : t === 'DECREASING' ? '↓' : t === 'FLAT' ? '→' : '—');
+  const mig = (v) => (v == null ? '—' : `${disSigned(v, 1)}t/bar`);
+  const zones = w.repeatedZones.slice(0, 2)
+    .map((z) => `${z.side === 'BUY' ? 'BD' : 'SD'} ${fmtPriceAxis(z.low)}–${fmtPriceAxis(z.high)} ×${z.count}`)
+    .join(', ');
+  return `  ${n}: BD ${tr(w.buyTrend)} SD ${tr(w.sellTrend)} · ΔDB ${disSigned(w.balanceChange)} · flips ${w.polarityTransitions}` +
+    ` · migr BD ${mig(w.buyMigrationTicks)} SD ${mig(w.sellMigrationTicks)}${zones ? `\n     repeated: ${zones}` : ''}`;
+}
+
+function disCandleTip(c) {
+  const s = c.sequence;
+  const seq = s
+    ? `polarity ${s.polarity}${s.polarityTransition ? ` (flipped from ${s.previousPolarity})` : ''} · streak BD ${s.buyStreak} SD ${s.sellStreak} any ${s.anyStreak}\n` +
+      Object.entries(s.windows).map(([n, w]) => disWindowLine(n, w)).join('\n')
+    : 'sequence: provisional candle, completed candles only';
+  return `Effort–response disagreement${c.provisional ? ' · PROVISIONAL (updates until close)' : ' · frozen at close'}\n` +
+    `BD ${disPct(c.buyDisagreementRatio)} (${fmtVolShort(c.buyDisagreement)}) · SD ${disPct(c.sellDisagreementRatio)} (${fmtVolShort(c.sellDisagreement)}) of |Δ| ${fmtVolShort(c.totalDirectionalEffort)}\n` +
+    `agree buy ${fmtVolShort(c.buyAgreement)} · sell ${fmtVolShort(c.sellAgreement)} · unresolved ${fmtVolShort(c.unresolvedEffort)}\n` +
+    `DB ${disSigned(c.disagreementBalance)} (+ = more selling disagreement) · total ${disPct(c.totalDisagreementRatio)}\n` +
+    `strength buy ${c.buyStrength.toFixed(3)} · sell ${c.sellStrength.toFixed(3)} · significant BD ${c.significantBuyDisagreements} SD ${c.significantSellDisagreements}\n` +
+    `global: candle Δ ${disVol(c.candleDelta)} vs close−open ${disSigned(c.priceResponse, 4)} → ${c.global.replace(/_/g, ' ')}\n` +
+    `${seq}\n` +
+    'Descriptive only: not absorption, trapped traders or a direction call.';
+}
+
+function drawDisagreementSummary(ctx, c, cx, y0, maxW) {
+  if (!c) return null;
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.globalAlpha = c.provisional ? 0.65 : 0.95;
+  const left = `BD ${disPct(c.buyDisagreementRatio)}`;
+  const right = `SD ${disPct(c.sellDisagreementRatio)}`;
+  ctx.font = '700 11px JetBrains Mono, monospace';
+  const gap = 8;
+  const lw = ctx.measureText(left).width;
+  const rw = ctx.measureText(right).width;
+  const total = Math.min(maxW, lw + gap + rw);
+  const x0 = cx - total / 2;
+  const y1 = y0 + 8;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = disRgba(DIS_RGB.BD, 1);
+  ctx.fillText(left, x0, y1, maxW / 2);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = disRgba(DIS_RGB.SD, 1);
+  ctx.fillText(right, x0 + total, y1, maxW / 2);
+
+  const db = c.disagreementBalance;
+  ctx.textAlign = 'center';
+  ctx.font = '700 11px JetBrains Mono, monospace';
+  ctx.fillStyle = db == null || Math.abs(db) < 0.005 ? '#94a3b8' : db > 0 ? disRgba(DIS_RGB.SD, 1) : disRgba(DIS_RGB.BD, 1);
+  ctx.fillText(`DB ${disSigned(db)}${c.provisional ? ' ~' : ''}`, cx, y1 + 14, maxW);
+
+  ctx.font = '600 9px JetBrains Mono, monospace';
+  ctx.fillStyle = c.global === 'GLOBAL_BUY_DISAGREEMENT' ? disRgba(DIS_RGB.BD, 1)
+    : c.global === 'GLOBAL_SELL_DISAGREEMENT' ? disRgba(DIS_RGB.SD, 1)
+      : '#94a3b8';
+  const g = DIS_GLOBAL_LABEL[c.global] + (c.global === 'GLOBAL_AGREEMENT' ? (c.globalSide === 'BUY' ? ' ▲' : ' ▼') : '');
+  ctx.fillText(c.provisional ? `${g} · LIVE` : g, cx, y1 + 27, maxW);
+  ctx.restore();
+  return { x0: cx - maxW / 2, x1: cx + maxW / 2, y0: y0, y1: y1 + 33, tip: disCandleTip(c) };
+}
+
 function drawFootprint(symbol = selectedSymbol) {
   const view = fpViews.get(symbol);
   if (!view?.ctx || !view.canvas) return;
@@ -5628,6 +5868,8 @@ function drawFootprint(symbol = selectedSymbol) {
   });
   const stermRun = runSterm(symbol, bars, bucket, microByTime, nowBucket);
   view.stermHits = [];
+  view.disHits = [];
+  const disRun = runDisagreement(symbol, bars, nowBucket, livePx);
   const lie = runLevelEvents(symbol, bars, {
     lastIsLive: lastIsLive && endIdx === bars.length,
   });
@@ -5771,6 +6013,19 @@ function drawFootprint(symbol = selectedSymbol) {
       });
     }
 
+    const disCandle = disRun?.byTime.get(bar.time) ?? null;
+    if (disRun) {
+      // Markers follow the boxes on screen (display bucket); R stays in footprint-row ticks.
+      const shown = classifyDisagreementBoxes(levels, { open: bar.open, close: barClose }, {
+        ...disRun.config,
+        boxSize: bucket,
+        tickSize: tickSize((bar.high + bar.low) / 2),
+      });
+      drawDisagreementMarkers(ctx, view, shown.boxes, {
+        cellX, cellW, half, rh, yForPrice, topPad, chartH, provisional: !!disCandle?.provisional,
+      });
+    }
+
     // Live bar: resting liquidity, replenishment, cancellation (withdraw), absorption
     if (i === visible.length - 1 && pan < 0.15) {
       drawLiveLiquidityMarks(ctx, { cellX, cellW, yForPrice, rh, topPad, chartH });
@@ -5845,6 +6100,10 @@ function drawFootprint(symbol = selectedSymbol) {
       }
       const deltaHit = drawDeltaProgressLabels(footCtx, deltaByTime.get(bar.time), cx, footY, barWidth - 2);
       if (deltaHit?.tip) view.footHits.push(deltaHit);
+      if (disRun) {
+        const disHit = drawDisagreementSummary(footCtx, disCandle, cx, footY + fpBaseBottomPad() + 2, barWidth - 2);
+        if (disHit?.tip) view.footHits.push(disHit);
+      }
     }
     const couldnt = couldntByTime.get(bar.time);
     if (couldnt) {

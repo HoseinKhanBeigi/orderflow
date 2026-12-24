@@ -114,6 +114,16 @@
                 <option value="ABSORB">Absorb</option>
               </select>
             </label>
+            <label class="chart-symbol-picker" for="fp-dis-select" title="Effort–response disagreement: BD (orange) = buy delta box the close finished below, SD (cyan) = sell delta box the close finished above. Summary under each candle. Descriptive only, not a signal.">
+              Dis
+              <select id="fp-dis-select" aria-label="Effort–response disagreement thresholds">
+                <option value="OFF">Off</option>
+                <option value="STRICT">Strict</option>
+                <option value="NORMAL">Normal</option>
+                <option value="LOOSE">Loose</option>
+                <option value="RAW">Raw</option>
+              </select>
+            </label>
             <label class="chart-symbol-picker" for="fp-flow-lookback-select" title="How many candles to use for Seller/Buyer abs and Support/Resist con %">
               Abs/Cons
               <select id="fp-flow-lookback-select" aria-label="Absorption and consumption lookback candles">
@@ -209,6 +219,6 @@
   </footer>
 
   <script src="/client.bundle.js?v=entry-states-window-v1"></script>
-  <script src="/app.js?v=entry-states-window-v1" type="module"></script>
+  <script src="/app.js?v=disagreement-v1" type="module"></script>
 </body>
 </html>
