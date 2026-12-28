@@ -5279,17 +5279,23 @@ function drawContextLabels(ctx, r, cfg, cx, y0, maxW) {
   return { x0: cx - maxW / 2, x1: cx + maxW / 2, y0, y1: y0 + 42, tip: ctxTip(r, cfg) };
 }
 
-/** Completed candles that get a BD / SD / UN label on their box. */
-const DIS_LAST_N = 5;
+/** Completed candles that get a BA / SA / BD / SD / UN label on their box. */
+const DIS_LAST_N = 10;
 
 /**
- * BD / SD / UN under one candle's low: buy disagreement, sell disagreement and
- * unresolved effort as shares of that candle's |Δ| (TotalDirectionalEffort).
+ * BA / SA / BD / SD / UN under one candle's low: buy and sell agreement, buy and
+ * sell disagreement and unresolved effort, as shares of that candle's |Δ|
+ * (TotalDirectionalEffort). The five add up to 100%.
  */
 function drawDisagreementBoxLabel(ctx, c, cx, y0, maxW, yMax) {
   const total = c.totalDirectionalEffort;
-  const un = total > 0 ? c.unresolvedEffort / total : null;
+  const share = (v) => (total > 0 ? v / total : null);
+  const un = share(c.unresolvedEffort);
+  const ba = share(c.buyAgreement);
+  const sa = share(c.sellAgreement);
   const lines = [
+    [`BA ${disPct(ba)}`, '#86efac'],
+    [`SA ${disPct(sa)}`, '#fca5a5'],
     [`BD ${disPct(c.buyDisagreementRatio)}`, disRgba(DIS_RGB.BD, 1)],
     [`SD ${disPct(c.sellDisagreementRatio)}`, disRgba(DIS_RGB.SD, 1)],
     [`UN ${disPct(un)}`, '#cbd5e1'],
@@ -5310,11 +5316,13 @@ function drawDisagreementBoxLabel(ctx, c, cx, y0, maxW, yMax) {
   });
   ctx.restore();
   const tip = [
-    `${fmtFpCandleLabel(c.time, chartTfMinutes)} · effort–response disagreement (frozen at close)`,
+    `${fmtFpCandleLabel(c.time, chartTfMinutes)} · effort–response (frozen at close)`,
+    `BA ${disPct(ba)} (${fmtVolShort(c.buyAgreement)}): buy-delta boxes the close finished above`,
+    `SA ${disPct(sa)} (${fmtVolShort(c.sellAgreement)}): sell-delta boxes the close finished below`,
     `BD ${disPct(c.buyDisagreementRatio)} (${fmtVolShort(c.buyDisagreement)}): buy-delta boxes the close finished below`,
     `SD ${disPct(c.sellDisagreementRatio)} (${fmtVolShort(c.sellDisagreement)}): sell-delta boxes the close finished above`,
     `UN ${disPct(un)} (${fmtVolShort(c.unresolvedEffort)}): delta boxes the close finished inside`,
-    `Shares of this candle's |Δ| ${fmtVolShort(total)}; the rest is agreement.`,
+    `Shares of this candle's |Δ| ${fmtVolShort(total)}; BA + SA + BD + SD + UN = 100% (balanced boxes have no |Δ|).`,
     `Shown on the last ${DIS_LAST_N} completed candles. Descriptive only, not a signal.`,
   ].join('\n');
   return { x0: cx - maxW / 2, x1: cx + maxW / 2, y0: top, y1: top + lineH * lines.length, tip };
