@@ -5279,81 +5279,45 @@ function drawContextLabels(ctx, r, cfg, cx, y0, maxW) {
   return { x0: cx - maxW / 2, x1: cx + maxW / 2, y0, y1: y0 + 42, tip: ctxTip(r, cfg) };
 }
 
-/** Completed candles summarised by the "last N" disagreement label above the chart. */
+/** Completed candles that get a BD / SD / UN label on their box. */
 const DIS_LAST_N = 5;
 
 /**
- * One label over the last N completed candles on screen: buy disagreement,
- * sell disagreement and unresolved effort, each as a share of those candles'
- * summed |Δ| (Σ part / Σ TotalDirectionalEffort, not an average of ratios).
- * A bracket underneath marks which candles it covers.
+ * BD / SD / UN under one candle's low: buy disagreement, sell disagreement and
+ * unresolved effort as shares of that candle's |Δ| (TotalDirectionalEffort).
  */
-function drawDisagreementLastN(ctx, items, topPad) {
-  if (!items.length) return null;
-  let buy = 0;
-  let sell = 0;
-  let unresolved = 0;
-  let total = 0;
-  for (const { c } of items) {
-    buy += c.buyDisagreement;
-    sell += c.sellDisagreement;
-    unresolved += c.unresolvedEffort;
-    total += c.totalDirectionalEffort;
-  }
-  const pct = (v) => (total > 0 ? `${Math.round((v / total) * 100)}%` : '—');
-  const x0 = items[0].left;
-  const x1 = items[items.length - 1].right;
-  const cx = (x0 + x1) / 2;
-  const w = x1 - x0;
-  const yBracket = topPad - 6;
-  const yText = topPad - 20;
-
+function drawDisagreementBoxLabel(ctx, c, cx, y0, maxW, yMax) {
+  const total = c.totalDirectionalEffort;
+  const un = total > 0 ? c.unresolvedEffort / total : null;
+  const lines = [
+    [`BD ${disPct(c.buyDisagreementRatio)}`, disRgba(DIS_RGB.BD, 1)],
+    [`SD ${disPct(c.sellDisagreementRatio)}`, disRgba(DIS_RGB.SD, 1)],
+    [`UN ${disPct(un)}`, '#cbd5e1'],
+  ];
+  const lineH = 13;
+  const top = Math.min(y0, yMax - lineH * lines.length);
   ctx.save();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.7)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x0 + 0.5, yBracket + 4);
-  ctx.lineTo(x0 + 0.5, yBracket);
-  ctx.lineTo(x1 - 0.5, yBracket);
-  ctx.lineTo(x1 - 0.5, yBracket + 4);
-  ctx.stroke();
-
-  const n = items.length;
-  const parts = w >= 300
-    ? [[`LAST ${n} ·`, '#94a3b8'], [`BUY DIS ${pct(buy)}`, disRgba(DIS_RGB.BD, 1)], [`SELL DIS ${pct(sell)}`, disRgba(DIS_RGB.SD, 1)], [`UNRESOLVED ${pct(unresolved)}`, '#cbd5e1']]
-    : [[`L${n}`, '#94a3b8'], [`BD ${pct(buy)}`, disRgba(DIS_RGB.BD, 1)], [`SD ${pct(sell)}`, disRgba(DIS_RGB.SD, 1)], [`UN ${pct(unresolved)}`, '#cbd5e1']];
   ctx.font = '700 11px JetBrains Mono, monospace';
+  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  const gap = 8;
-  const widths = parts.map(([t]) => ctx.measureText(t).width);
-  const full = widths.reduce((a, b) => a + b, 0) + gap * (parts.length - 1);
-  const scale = full > w - 4 && w > 40 ? (w - 4) / full : 1;
-  let x = cx - (full * scale) / 2;
-  parts.forEach(([text, color], i) => {
+  lines.forEach(([text, color], k) => {
+    const y = top + lineH * k + lineH / 2;
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
-    ctx.strokeText(text, x, yText, widths[i] * scale);
+    ctx.strokeText(text, cx, y, maxW);
     ctx.fillStyle = color;
-    ctx.fillText(text, x, yText, widths[i] * scale);
-    x += (widths[i] + gap) * scale;
+    ctx.fillText(text, cx, y, maxW);
   });
   ctx.restore();
-
-  const rows = items.map(({ c }) =>
-    `  ${fmtFpCandleLabel(c.time, chartTfMinutes)}  BD ${disPct(c.buyDisagreementRatio)} · SD ${disPct(c.sellDisagreementRatio)} · UN ${disPct(c.totalDirectionalEffort > 0 ? c.unresolvedEffort / c.totalDirectionalEffort : null)} · |Δ| ${fmtVolShort(c.totalDirectionalEffort)}`);
   const tip = [
-    `Last ${n} completed candles · effort–response disagreement`,
-    `Buy disagreement ${pct(buy)} (${fmtVolShort(buy)}): buy-delta boxes the close finished below`,
-    `Sell disagreement ${pct(sell)} (${fmtVolShort(sell)}): sell-delta boxes the close finished above`,
-    `Unresolved ${pct(unresolved)} (${fmtVolShort(unresolved)}): delta boxes the close finished inside`,
-    `Shares of Σ |Δ| ${fmtVolShort(total)} over these candles; the rest is agreement.`,
-    '',
-    ...rows,
-    '',
-    'Forming candle excluded. Descriptive only, not a signal.',
+    `${fmtFpCandleLabel(c.time, chartTfMinutes)} · effort–response disagreement (frozen at close)`,
+    `BD ${disPct(c.buyDisagreementRatio)} (${fmtVolShort(c.buyDisagreement)}): buy-delta boxes the close finished below`,
+    `SD ${disPct(c.sellDisagreementRatio)} (${fmtVolShort(c.sellDisagreement)}): sell-delta boxes the close finished above`,
+    `UN ${disPct(un)} (${fmtVolShort(c.unresolvedEffort)}): delta boxes the close finished inside`,
+    `Shares of this candle's |Δ| ${fmtVolShort(total)}; the rest is agreement.`,
+    `Shown on the last ${DIS_LAST_N} completed candles. Descriptive only, not a signal.`,
   ].join('\n');
-  return { x0, x1, y0: yText - 9, y1: yBracket + 5, tip };
+  return { x0: cx - maxW / 2, x1: cx + maxW / 2, y0: top, y1: top + lineH * lines.length, tip };
 }
 
 function drawFootprint(symbol = selectedSymbol) {
@@ -5726,16 +5690,25 @@ function drawFootprint(symbol = selectedSymbol) {
     }
   }
   if (disRun) {
-    // Last N completed candles on screen (the forming candle never counts).
-    const lastItems = [];
-    for (let i = visible.length - 1; i >= 0 && lastItems.length < DIS_LAST_N; i--) {
-      const c = disRun.byTime.get(visible[i].time);
+    // Last N completed candles on screen (the forming candle never counts), labelled under their low.
+    let shown = 0;
+    for (let i = visible.length - 1; i >= 0 && shown < DIS_LAST_N; i--) {
+      const bar = visible[i];
+      const c = disRun.byTime.get(bar.time);
       if (!c || c.provisional) continue;
-      const x = plotRight - (visible.length - i) * stride;
-      lastItems.unshift({ c, left: x, right: x + barWidth });
+      shown++;
+      const cx = plotRight - (visible.length - i) * stride + barWidth / 2;
+      // Under the candle's lowest footprint box (boxes can reach below the wick), and
+      // below the absorption-at-level label when that candle has one.
+      let boxBottom = yForPrice(bar.low);
+      for (const lv of bucketed[i]) {
+        if (lv.buy + lv.sell > 0) boxBottom = Math.max(boxBottom, yForPrice(lv.price) + rowH / 2);
+      }
+      const story = levelStoryLabel(bars, startIdx + i);
+      const y0 = Math.max(topPad + 2, boxBottom + (story ? 24 : 4));
+      const hit = drawDisagreementBoxLabel(ctx, c, cx, y0, barWidth - 4, topPad + chartH - 2);
+      if (hit) view.microHits.push(hit);
     }
-    const lastHit = drawDisagreementLastN(ctx, lastItems, topPad);
-    if (lastHit) view.microHits.push(lastHit);
   }
   if (footCtx && ctxItems.length) {
     // Under the BD / SD / DB rows when they are on, else straight under the delta labels.
