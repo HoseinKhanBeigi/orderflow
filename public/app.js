@@ -5022,6 +5022,44 @@ function disBoxTip(b, provisional) {
     'Executed aggressive volume vs the close. Not absorption, trapped traders or a direction call.';
 }
 
+/** Every box's raw class, the same one its hover names first. */
+const DIS_CLASS_TAG = {
+  BUY_AGREEMENT: { full: 'BUY AGREE', short: 'BA', color: '#86efac' },
+  SELL_AGREEMENT: { full: 'SELL AGREE', short: 'SA', color: '#fca5a5' },
+  BUY_DISAGREEMENT: { full: 'BUY DISAGREE', short: 'BD', color: 'rgb(251, 146, 60)' },
+  SELL_DISAGREEMENT: { full: 'SELL DISAGREE', short: 'SD', color: 'rgb(34, 211, 238)' },
+  UNRESOLVED: { full: 'UNRESOLVED', short: 'UN', color: '#cbd5e1' },
+  BALANCED: { full: 'BALANCED', short: 'BAL', color: '#94a3b8' },
+};
+
+/**
+ * Class tag along the top of a footprint row box, above the bid / ask numbers
+ * (which sit on the row's centre line). Full words when they fit, else the code.
+ * Rows too short to hold a tag above the numbers get none; hover still names it.
+ */
+function drawDisagreementClassTag(ctx, b, { cellX, cellW, y, rh, provisional }) {
+  const tag = DIS_CLASS_TAG[b.classification];
+  if (!tag) return;
+  const fs = Math.min(10, Math.max(7, Math.floor(rh * 0.3)));
+  const numFs = Math.min(12, Math.max(9, Math.floor(rh * 0.72)));
+  // Room between the row's top edge and the top of the centred numbers.
+  if (rh / 2 - numFs / 2 < fs + 2) return;
+  ctx.save();
+  ctx.font = `800 ${fs}px JetBrains Mono, monospace`;
+  const maxW = cellW - 4;
+  const text = ctx.measureText(tag.full).width <= maxW ? tag.full : tag.short;
+  const ty = y - rh / 2 + 1.5 + fs / 2;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.globalAlpha = provisional ? 0.7 : 1;
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+  ctx.strokeText(text, cellX + cellW / 2, ty, maxW);
+  ctx.fillStyle = tag.color;
+  ctx.fillText(text, cellX + cellW / 2, ty, maxW);
+  ctx.restore();
+}
+
 /**
  * BD on the outer edge of the ask half, SD on the outer edge of the bid half.
  * Bid/ask numbers hug the centre line, so the edges stay clear of them.
@@ -5033,6 +5071,7 @@ function drawDisagreementMarkers(ctx, view, boxes, g) {
     const y = yForPrice(b.price);
     if (y < topPad || y > topPad + chartH) continue;
     view.disHits.push({ x0: cellX, x1: cellX + cellW, y0: y - rh / 2, y1: y + rh / 2, tip: disBoxTip(b, provisional) });
+    drawDisagreementClassTag(ctx, b, { cellX, cellW, y, rh, provisional });
     if (!b.marker) continue;
     const rgb = DIS_RGB[b.marker];
     const alpha = (0.35 + 0.65 * b.intensity) * (provisional ? 0.75 : 1);
@@ -5277,55 +5316,6 @@ function drawContextLabels(ctx, r, cfg, cx, y0, maxW) {
   }
   ctx.restore();
   return { x0: cx - maxW / 2, x1: cx + maxW / 2, y0, y1: y0 + 42, tip: ctxTip(r, cfg) };
-}
-
-/** Completed candles that get a BA / SA / BD / SD / UN label on their box. */
-const DIS_LAST_N = 10;
-
-/**
- * BA / SA / BD / SD / UN under one candle's low: buy and sell agreement, buy and
- * sell disagreement and unresolved effort, as shares of that candle's |Δ|
- * (TotalDirectionalEffort). The five add up to 100%.
- */
-function drawDisagreementBoxLabel(ctx, c, cx, y0, maxW, yMax) {
-  const total = c.totalDirectionalEffort;
-  const share = (v) => (total > 0 ? v / total : null);
-  const un = share(c.unresolvedEffort);
-  const ba = share(c.buyAgreement);
-  const sa = share(c.sellAgreement);
-  const lines = [
-    [`BA ${disPct(ba)}`, '#86efac'],
-    [`SA ${disPct(sa)}`, '#fca5a5'],
-    [`BD ${disPct(c.buyDisagreementRatio)}`, disRgba(DIS_RGB.BD, 1)],
-    [`SD ${disPct(c.sellDisagreementRatio)}`, disRgba(DIS_RGB.SD, 1)],
-    [`UN ${disPct(un)}`, '#cbd5e1'],
-  ];
-  const lineH = 13;
-  const top = Math.min(y0, yMax - lineH * lines.length);
-  ctx.save();
-  ctx.font = '700 11px JetBrains Mono, monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  lines.forEach(([text, color], k) => {
-    const y = top + lineH * k + lineH / 2;
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
-    ctx.strokeText(text, cx, y, maxW);
-    ctx.fillStyle = color;
-    ctx.fillText(text, cx, y, maxW);
-  });
-  ctx.restore();
-  const tip = [
-    `${fmtFpCandleLabel(c.time, chartTfMinutes)} · effort–response (frozen at close)`,
-    `BA ${disPct(ba)} (${fmtVolShort(c.buyAgreement)}): buy-delta boxes the close finished above`,
-    `SA ${disPct(sa)} (${fmtVolShort(c.sellAgreement)}): sell-delta boxes the close finished below`,
-    `BD ${disPct(c.buyDisagreementRatio)} (${fmtVolShort(c.buyDisagreement)}): buy-delta boxes the close finished below`,
-    `SD ${disPct(c.sellDisagreementRatio)} (${fmtVolShort(c.sellDisagreement)}): sell-delta boxes the close finished above`,
-    `UN ${disPct(un)} (${fmtVolShort(c.unresolvedEffort)}): delta boxes the close finished inside`,
-    `Shares of this candle's |Δ| ${fmtVolShort(total)}; BA + SA + BD + SD + UN = 100% (balanced boxes have no |Δ|).`,
-    `Shown on the last ${DIS_LAST_N} completed candles. Descriptive only, not a signal.`,
-  ].join('\n');
-  return { x0: cx - maxW / 2, x1: cx + maxW / 2, y0: top, y1: top + lineH * lines.length, tip };
 }
 
 function drawFootprint(symbol = selectedSymbol) {
@@ -5695,27 +5685,6 @@ function drawFootprint(symbol = selectedSymbol) {
     for (const it of disFootRow.items) {
       const disHit = drawDisagreementSummary(footCtx, it.c, it.cx, y0, it.w);
       if (disHit?.tip) view.footHits.push(disHit);
-    }
-  }
-  if (disRun) {
-    // Last N completed candles on screen (the forming candle never counts), labelled under their low.
-    let shown = 0;
-    for (let i = visible.length - 1; i >= 0 && shown < DIS_LAST_N; i--) {
-      const bar = visible[i];
-      const c = disRun.byTime.get(bar.time);
-      if (!c || c.provisional) continue;
-      shown++;
-      const cx = plotRight - (visible.length - i) * stride + barWidth / 2;
-      // Under the candle's lowest footprint box (boxes can reach below the wick), and
-      // below the absorption-at-level label when that candle has one.
-      let boxBottom = yForPrice(bar.low);
-      for (const lv of bucketed[i]) {
-        if (lv.buy + lv.sell > 0) boxBottom = Math.max(boxBottom, yForPrice(lv.price) + rowH / 2);
-      }
-      const story = levelStoryLabel(bars, startIdx + i);
-      const y0 = Math.max(topPad + 2, boxBottom + (story ? 24 : 4));
-      const hit = drawDisagreementBoxLabel(ctx, c, cx, y0, barWidth - 4, topPad + chartH - 2);
-      if (hit) view.microHits.push(hit);
     }
   }
   if (footCtx && ctxItems.length) {
