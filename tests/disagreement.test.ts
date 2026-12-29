@@ -3,6 +3,7 @@ import {
   DisagreementTracker,
   analyzeDisagreementCandle,
   analyzeDisagreementSeries,
+  disagreementPosition,
   classifyBox,
   classifyDisagreementBoxes,
   closePosition,
@@ -392,5 +393,53 @@ describe('real-time behaviour', () => {
     ]);
     const c = analyzeDisagreementCandle({ time: 1, open: 100, close: 97, levels }, { config: CFG });
     expect(c.boxes.map((b) => b.classification)).toEqual(['BUY_DISAGREEMENT', 'BALANCED']);
+  });
+});
+
+describe('position reading from disagreement and unresolved', () => {
+  const c = (bd: number, sd: number, un: number, total = 100) => ({
+    buyDisagreementRatio: bd,
+    sellDisagreementRatio: sd,
+    unresolvedEffort: un * total,
+    totalDirectionalEffort: total,
+  });
+
+  it('sellers failed (SD ≫ BD) → BUY', () => {
+    const r = disagreementPosition(c(0.05, 0.4, 0.1));
+    expect(r.side).toBe('BUY');
+    expect(r.edge).toBeCloseTo(0.35, 12);
+  });
+
+  it('buyers failed (BD ≫ SD) → SELL', () => {
+    expect(disagreementPosition(c(0.5, 0.1, 0.1)).side).toBe('SELL');
+  });
+
+  it('edge below minEdge → WAIT', () => {
+    expect(disagreementPosition(c(0.2, 0.3, 0.1)).side).toBe('WAIT');
+  });
+
+  it('edge exactly at minEdge counts', () => {
+    expect(disagreementPosition(c(0.1, 0.25, 0)).side).toBe('BUY');
+  });
+
+  it('mostly unresolved → WAIT even with a big edge', () => {
+    const r = disagreementPosition(c(0, 0.45, 0.5));
+    expect(r.side).toBe('WAIT');
+    expect(r.reason).toMatch(/unresolved/);
+  });
+
+  it('no directional effort → WAIT with nulls', () => {
+    const r = disagreementPosition({ buyDisagreementRatio: null, sellDisagreementRatio: null, unresolvedEffort: 0, totalDirectionalEffort: 0 });
+    expect(r.side).toBe('WAIT');
+    expect(r.edge).toBeNull();
+  });
+
+  it('works on a real analysed candle', () => {
+    // 900K sells at 100, close 103 → sell disagreement dominates.
+    const candle = analyzeDisagreementCandle(
+      { time: 1, open: 100, close: 103, levels: [{ price: 100, buy: 100_000, sell: 900_000 }] },
+      { config: { boxSize: 1, tickSize: 1 } },
+    );
+    expect(disagreementPosition(candle).side).toBe('BUY');
   });
 });

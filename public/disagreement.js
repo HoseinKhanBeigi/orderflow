@@ -392,6 +392,26 @@ function attachDisagreementSequences(candles, config = {}, reuse) {
   for (const c of candles) if (c.provisional) c.sequence = null;
   return candles;
 }
+var DISAGREEMENT_POSITION_DEFAULTS = {
+  minEdge: 0.15,
+  maxUnresolved: 0.5
+};
+function disagreementPosition(candle, config = {}) {
+  const cfg = { ...DISAGREEMENT_POSITION_DEFAULTS, ...config };
+  const total = candle.totalDirectionalEffort;
+  if (!(total > 0) || candle.buyDisagreementRatio == null || candle.sellDisagreementRatio == null) {
+    return { side: "WAIT", edge: null, buyDisagreement: null, sellDisagreement: null, unresolved: null, reason: "no directional effort" };
+  }
+  const bd = candle.buyDisagreementRatio;
+  const sd = candle.sellDisagreementRatio;
+  const un = candle.unresolvedEffort / total;
+  const edge = sd - bd;
+  const base = { edge, buyDisagreement: bd, sellDisagreement: sd, unresolved: un };
+  if (un >= cfg.maxUnresolved) return { side: "WAIT", ...base, reason: "most effort is unresolved at the close" };
+  if (edge >= cfg.minEdge) return { side: "BUY", ...base, reason: "sellers failed: sell disagreement outweighs buy disagreement" };
+  if (edge <= -cfg.minEdge) return { side: "SELL", ...base, reason: "buyers failed: buy disagreement outweighs sell disagreement" };
+  return { side: "WAIT", ...base, reason: "buy and sell disagreement too close" };
+}
 function liveBar(bar, liveClose) {
   return finite(liveClose) ? { ...bar, close: liveClose } : bar;
 }
@@ -470,6 +490,7 @@ var DisagreementTracker = class {
 };
 export {
   DISAGREEMENT_DEFAULTS,
+  DISAGREEMENT_POSITION_DEFAULTS,
   DISAGREEMENT_PRESETS,
   DisagreementTracker,
   analyzeDisagreementCandle,
@@ -478,6 +499,7 @@ export {
   classifyBox,
   classifyDisagreementBoxes,
   closePosition,
+  disagreementPosition,
   globalDisagreement,
   resolveDisagreementConfig,
   responseTicks

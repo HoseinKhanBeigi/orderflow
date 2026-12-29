@@ -666,6 +666,67 @@ export function attachDisagreementSequences(
   return candles;
 }
 
+/* ───────────────────────────── position reading ───────────────────────────── */
+
+export type DisagreementPositionSide = 'BUY' | 'SELL' | 'WAIT';
+
+export interface DisagreementPositionConfig {
+  /** |SD − BD| (shares of |Δ|) must reach this before a side is named. */
+  minEdge: number;
+  /** Unresolved share at or above this → WAIT (the effort sits at the close, undecided). */
+  maxUnresolved: number;
+}
+
+export const DISAGREEMENT_POSITION_DEFAULTS: DisagreementPositionConfig = {
+  minEdge: 0.15,
+  maxUnresolved: 0.5,
+};
+
+export interface DisagreementPositionReading {
+  side: DisagreementPositionSide;
+  /** SD − BD as shares of |Δ|. + = sellers failed more (BUY lean). null without |Δ|. */
+  edge: number | null;
+  buyDisagreement: number | null;
+  sellDisagreement: number | null;
+  unresolved: number | null;
+  /** Why the reading is what it is, in words. */
+  reason: string;
+}
+
+/**
+ * One candle's position reading from its local disagreement and unresolved effort.
+ *
+ *   Sell disagreement (sell-delta boxes the close finished above): sellers failed → BUY lean.
+ *   Buy disagreement  (buy-delta boxes the close finished below): buyers failed → SELL lean.
+ *   Unresolved (delta boxes the close finished inside): effort at the close, undecided.
+ *
+ *   UN ≥ maxUnresolved         → WAIT
+ *   SD − BD ≥  minEdge         → BUY
+ *   SD − BD ≤ −minEdge         → SELL
+ *   otherwise                  → WAIT
+ *
+ * A deterministic reading of what the footprint shows, not a forecast or an order.
+ */
+export function disagreementPosition(
+  candle: Pick<DisagreementCandle, 'buyDisagreementRatio' | 'sellDisagreementRatio' | 'unresolvedEffort' | 'totalDirectionalEffort'>,
+  config: Partial<DisagreementPositionConfig> = {},
+): DisagreementPositionReading {
+  const cfg = { ...DISAGREEMENT_POSITION_DEFAULTS, ...config };
+  const total = candle.totalDirectionalEffort;
+  if (!(total > 0) || candle.buyDisagreementRatio == null || candle.sellDisagreementRatio == null) {
+    return { side: 'WAIT', edge: null, buyDisagreement: null, sellDisagreement: null, unresolved: null, reason: 'no directional effort' };
+  }
+  const bd = candle.buyDisagreementRatio;
+  const sd = candle.sellDisagreementRatio;
+  const un = candle.unresolvedEffort / total;
+  const edge = sd - bd;
+  const base = { edge, buyDisagreement: bd, sellDisagreement: sd, unresolved: un };
+  if (un >= cfg.maxUnresolved) return { side: 'WAIT', ...base, reason: 'most effort is unresolved at the close' };
+  if (edge >= cfg.minEdge) return { side: 'BUY', ...base, reason: 'sellers failed: sell disagreement outweighs buy disagreement' };
+  if (edge <= -cfg.minEdge) return { side: 'SELL', ...base, reason: 'buyers failed: buy disagreement outweighs sell disagreement' };
+  return { side: 'WAIT', ...base, reason: 'buy and sell disagreement too close' };
+}
+
 export interface DisagreementSeriesOptions {
   /** The last bar is still forming: mark it provisional and leave it out of sequences. */
   lastIsLive?: boolean;

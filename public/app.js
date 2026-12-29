@@ -1,5 +1,5 @@
 import { StermEngine, transitionForecasts, spatialRatio, MEM } from './sterm.js?v=sterm-v1';
-import { DisagreementTracker, classifyDisagreementBoxes, resolveDisagreementConfig, DISAGREEMENT_PRESETS } from './disagreement.js?v=dis-v1';
+import { DisagreementTracker, analyzeDisagreementCandle, classifyDisagreementBoxes, resolveDisagreementConfig, DISAGREEMENT_PRESETS, disagreementPosition, DISAGREEMENT_POSITION_DEFAULTS } from './disagreement.js?v=dis-v2';
 import { MarketContextTracker, contextPanel, resolveMarketContextConfig } from './market-context.js?v=ctx-v3';
 const _noopEl = {
   textContent: '',
@@ -5040,23 +5040,33 @@ const DIS_CLASS_TAG = {
 function drawDisagreementClassTag(ctx, b, { cellX, cellW, y, rh, provisional }) {
   const tag = DIS_CLASS_TAG[b.classification];
   if (!tag) return;
-  const fs = Math.min(10, Math.max(7, Math.floor(rh * 0.3)));
   const numFs = Math.min(12, Math.max(9, Math.floor(rh * 0.72)));
   // Room between the row's top edge and the top of the centred numbers.
-  if (rh / 2 - numFs / 2 < fs + 2) return;
+  const room = rh / 2 - numFs / 2 - 2;
+  const fs = room >= 16 ? 11 : room >= 12 ? 9 : 0;
+  if (!fs) return;
+  const padX = 4;
+  const h = fs + 4;
   ctx.save();
   ctx.font = `800 ${fs}px JetBrains Mono, monospace`;
   const maxW = cellW - 4;
-  const text = ctx.measureText(tag.full).width <= maxW ? tag.full : tag.short;
-  const ty = y - rh / 2 + 1.5 + fs / 2;
+  const text = ctx.measureText(tag.full).width + padX * 2 <= maxW ? tag.full : tag.short;
+  const w = Math.min(maxW, ctx.measureText(text).width + padX * 2);
+  const cx = cellX + cellW / 2;
+  const top = y - rh / 2 + 2;
+  ctx.globalAlpha = provisional ? 0.7 : 1;
+  ctx.fillStyle = tag.color;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(cx - w / 2, top, w, h, 3);
+  else ctx.rect(cx - w / 2, top, w, h);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = '#0b0f14';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.globalAlpha = provisional ? 0.7 : 1;
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
-  ctx.strokeText(text, cellX + cellW / 2, ty, maxW);
-  ctx.fillStyle = tag.color;
-  ctx.fillText(text, cellX + cellW / 2, ty, maxW);
+  ctx.fillText(text, cx, top + h / 2 + 0.5, w - padX);
   ctx.restore();
 }
 
@@ -5316,6 +5326,69 @@ function drawContextLabels(ctx, r, cfg, cx, y0, maxW) {
   }
   ctx.restore();
   return { x0: cx - maxW / 2, x1: cx + maxW / 2, y0, y1: y0 + 42, tip: ctxTip(r, cfg) };
+}
+
+const DIS_POS_STYLE = {
+  BUY: { text: '▲ BUY', fill: '#22c55e' },
+  SELL: { text: '▼ SELL', fill: '#ef4444' },
+  WAIT: { text: '● WAIT', fill: '#64748b' },
+};
+
+/**
+ * Position badge above the last completed candle, from its disagreement and
+ * unresolved effort (disagreementPosition). A reading, not an order.
+ */
+function drawDisagreementPositionBadge(ctx, c, cx, topPad, xMin, xMax) {
+  const r = disagreementPosition(c);
+  const st = DIS_POS_STYLE[r.side];
+  ctx.save();
+  ctx.font = '800 13px JetBrains Mono, monospace';
+  const sub = r.edge == null ? '' : ` SD ${disPct(r.sellDisagreement)} · BD ${disPct(r.buyDisagreement)} · UN ${disPct(r.unresolved)}`;
+  ctx.font = '700 10px JetBrains Mono, monospace';
+  const subW = sub ? ctx.measureText(sub).width : 0;
+  ctx.font = '800 13px JetBrains Mono, monospace';
+  const mainW = ctx.measureText(st.text).width;
+  const w = mainW + (sub ? subW + 10 : 0) + 14;
+  const h = 20;
+  const x0 = Math.max(xMin, Math.min(xMax - w, cx - w / 2));
+  const y0 = topPad - h - 10;
+  ctx.fillStyle = st.fill;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x0, y0, w, h, 4);
+  else ctx.rect(x0, y0, w, h);
+  ctx.fill();
+  // Pointer down to the candle.
+  ctx.beginPath();
+  ctx.moveTo(cx - 5, y0 + h);
+  ctx.lineTo(cx + 5, y0 + h);
+  ctx.lineTo(cx, y0 + h + 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillText(st.text, x0 + 7, y0 + h / 2 + 0.5);
+  if (sub) {
+    ctx.font = '700 10px JetBrains Mono, monospace';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fillText(sub, x0 + 7 + mainW + 10, y0 + h / 2 + 0.5);
+  }
+  ctx.restore();
+  const cfg = DISAGREEMENT_POSITION_DEFAULTS;
+  const tip = [
+    `Position reading · last completed candle ${fmtFpCandleLabel(c.time, chartTfMinutes)}: ${r.side}`,
+    `Why: ${r.reason}`,
+    '',
+    `SD ${disPct(r.sellDisagreement)}  sell-delta boxes the close finished above (sellers failed → BUY lean)`,
+    `BD ${disPct(r.buyDisagreement)}  buy-delta boxes the close finished below (buyers failed → SELL lean)`,
+    `UN ${disPct(r.unresolved)}  delta boxes the close finished inside (undecided)`,
+    `edge SD − BD ${r.edge == null ? '—' : disSigned(r.edge)}`,
+    '',
+    'Computed from the boxes drawn on this candle, the same ones the row labels and hover name.',
+    `Rule: UN ≥ ${Math.round(cfg.maxUnresolved * 100)}% → WAIT · edge ≥ +${Math.round(cfg.minEdge * 100)}% → BUY · edge ≤ −${Math.round(cfg.minEdge * 100)}% → SELL · else WAIT`,
+    'A deterministic reading of the footprint, not a forecast or a trade instruction.',
+  ].join('\n');
+  return { x0, x1: x0 + w, y0, y1: y0 + h + 6, tip };
 }
 
 function drawFootprint(symbol = selectedSymbol) {
@@ -5685,6 +5758,23 @@ function drawFootprint(symbol = selectedSymbol) {
     for (const it of disFootRow.items) {
       const disHit = drawDisagreementSummary(footCtx, it.c, it.cx, y0, it.w);
       if (disHit?.tip) view.footHits.push(disHit);
+    }
+  }
+  if (disRun) {
+    // Position badge over the last completed candle on screen.
+    for (let i = visible.length - 1; i >= 0; i--) {
+      const bar = visible[i];
+      const frozen = disRun.byTime.get(bar.time);
+      if (!frozen || frozen.provisional) continue;
+      // Same boxes the row labels and hover use (display bucket), so all three agree.
+      const c = analyzeDisagreementCandle(
+        { time: bar.time, open: bar.open, close: bar.close, levels: bucketed[i] },
+        { config: { ...disRun.config, boxSize: bucket, tickSize: tickSize((bar.high + bar.low) / 2) } },
+      );
+      const cx = plotRight - (visible.length - i) * stride + barWidth / 2;
+      const hit = drawDisagreementPositionBadge(ctx, c, cx, topPad, leftPad, plotRight - 2);
+      if (hit) view.microHits.push(hit);
+      break;
     }
   }
   if (footCtx && ctxItems.length) {
