@@ -1,6 +1,7 @@
 import { StermEngine, transitionForecasts, spatialRatio, MEM } from './sterm.js?v=sterm-v1';
 import { DisagreementTracker, analyzeDisagreementCandle, classifyDisagreementBoxes, resolveDisagreementConfig, DISAGREEMENT_PRESETS, disagreementPosition, DISAGREEMENT_POSITION_DEFAULTS } from './disagreement.js?v=dis-v2';
 import { MarketContextTracker, contextPanel, resolveMarketContextConfig } from './market-context.js?v=ctx-v3';
+import { AgreementTracker, agreementPanel, resolveAgreementConfig, CHART_TRANSITIONS, AGREEMENT_PATTERN_IDS, AGREEMENT_PATTERN_NAMES } from './agreement-migration.js?v=agree-v1';
 const _noopEl = {
   textContent: '',
   innerHTML: '',
@@ -1430,6 +1431,54 @@ function applyCtxMode(mode = fpCtxMode) {
   scheduleDraw();
 }
 
+// Agreement migration layers (src/footprint/agreement-migration.ts → public/agreement-migration.js).
+// A = BA / SA centre lines, B = BD / SD markers, C = unresolved zones, D = transition labels, E = context panel.
+// Fine-tune with a JSON override in localStorage 'fpAgreeConfig', e.g. {"unresolvedExpiry":6,"overlapMin":0.6}.
+const FP_AGREE_KEY = 'fpAgreeLayers';
+const FP_AGREE_CONFIG_KEY = 'fpAgreeConfig';
+const AGREE_LAYER_IDS = ['A', 'B', 'C', 'D', 'E'];
+let fpAgreeLayers = readAgreeLayers();
+const agreeTrackers = new Map();
+/** Bucketed levels of completed bars, reused across redraws. */
+const agreeLevelCache = new WeakMap();
+
+function readAgreeLayers() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FP_AGREE_KEY) || '{}') || {};
+    return Object.fromEntries(AGREE_LAYER_IDS.map((id) => [id, raw[id] === true]));
+  } catch {
+    return Object.fromEntries(AGREE_LAYER_IDS.map((id) => [id, false]));
+  }
+}
+
+function applyAgreeLayers(next = fpAgreeLayers) {
+  fpAgreeLayers = Object.fromEntries(AGREE_LAYER_IDS.map((id) => [id, next[id] === true]));
+  localStorage.setItem(FP_AGREE_KEY, JSON.stringify(fpAgreeLayers));
+  for (const box of document.querySelectorAll('[data-agree-layer]')) box.checked = fpAgreeLayers[box.dataset.agreeLayer];
+  const summary = document.querySelector('#fp-agree-layers > summary');
+  if (summary) {
+    const on = AGREE_LAYER_IDS.filter((id) => fpAgreeLayers[id]);
+    summary.textContent = on.length ? `Agree ${on.join('')}` : 'Agree';
+  }
+  scheduleDraw();
+}
+
+function agreeConfig(box, tick) {
+  let override = {};
+  try {
+    override = JSON.parse(localStorage.getItem(FP_AGREE_CONFIG_KEY) || '{}') || {};
+  } catch {
+    override = {};
+  }
+  const disagreement = { boxSize: box, tickSize: tick };
+  try {
+    return resolveAgreementConfig({ ...override, disagreement });
+  } catch (err) {
+    console.warn(`Ignoring ${FP_AGREE_CONFIG_KEY}:`, err?.message ?? err);
+    return resolveAgreementConfig({ disagreement });
+  }
+}
+
 let fpColsPerRow = readFpCols();
 let fpFlowLookback = readFpFlowLookback();
 
@@ -1979,6 +2028,10 @@ function initChart() {
       applyCtxMode(e.target.value);
     });
     applyCtxMode();
+    for (const box of document.querySelectorAll('[data-agree-layer]')) {
+      box.addEventListener('change', () => applyAgreeLayers({ ...fpAgreeLayers, [box.dataset.agreeLayer]: box.checked }));
+    }
+    applyAgreeLayers();
     document.getElementById('fp-cols-select')?.addEventListener('change', (e) => {
       applyFpCols(e.target.value);
     });
@@ -5391,6 +5444,337 @@ function drawDisagreementPositionBadge(ctx, c, cx, topPad, xMin, xMax) {
   return { x0, x1: x0 + w, y0, y1: y0 + h + 6, tip };
 }
 
+/* ─────────── Agreement migration layers (descriptive; not a signal) ─────────── */
+
+function agreeLayersOn() {
+  return AGREE_LAYER_IDS.some((id) => fpAgreeLayers[id]);
+}
+
+function agreeBarLevels(bar, bucket, completed) {
+  if (!completed) return bucketBarLevels(bar, bucket);
+  let byBucket = agreeLevelCache.get(bar);
+  if (!byBucket) {
+    byBucket = new Map();
+    agreeLevelCache.set(bar, byBucket);
+  }
+  let lv = byBucket.get(bucket);
+  if (!lv) {
+    lv = bucketBarLevels(bar, bucket).sort((a, b) => a.price - b.price);
+    byBucket.set(bucket, lv);
+  }
+  return lv;
+}
+
+/**
+ * Tracker per chart on the boxes drawn on screen (display bucket), so every
+ * state, centre and transition refers to a box the user can hover.
+ */
+function runAgreement(symbol, bars, nowBucket, livePx, bucket) {
+  if (!agreeLayersOn() || !bars.length) return null;
+  const tick = tickSize(bars[bars.length - 1].close);
+  const config = agreeConfig(bucket, tick);
+  const key = `${symbol}|${chartTfMinutes}|${selectedExchange}|${footprintMarket()}|${bucket}|${JSON.stringify(config)}`;
+  let tracker = agreeTrackers.get(key);
+  if (!tracker) {
+    for (const k of agreeTrackers.keys()) if (k.startsWith(`${symbol}|`)) agreeTrackers.delete(k);
+    tracker = new AgreementTracker(config);
+    agreeTrackers.set(key, tracker);
+  }
+  const lastIsLive = bars[bars.length - 1]?.time === nowBucket;
+  const input = bars.map((b, i) => ({
+    time: b.time,
+    open: b.open,
+    high: b.high,
+    low: b.low,
+    close: b.close,
+    levels: agreeBarLevels(b, bucket, !(lastIsLive && i === bars.length - 1)),
+  }));
+  const rows = tracker.update(input, { lastIsLive, liveClose: lastIsLive && livePx ? livePx : null });
+  // Unresolved boxes → how (and when) they ended. Keyed by origin candle and box.
+  const endings = new Map();
+  for (const r of rows) for (const e of r.resolutions) endings.set(`${e.originTime}|${e.low}|${e.high}`, e);
+  return { config, rows, byTime: new Map(rows.map((r) => [r.time, r])), endings };
+}
+
+const AGREE_COLOR = {
+  BA: '#22c55e',
+  SA: '#ef4444',
+  BD: 'rgb(251, 146, 60)',
+  SD: 'rgb(34, 211, 238)',
+  UN: 'rgba(148, 163, 184, 0.9)',
+};
+const AGREE_TRANSITION_COLOR = { 'SD→BA': '#86efac', 'BD→SA': '#fca5a5', 'BA→BD': 'rgb(253, 186, 116)', 'SA→SD': 'rgb(103, 232, 249)' };
+const AGREE_RESOLUTION = {
+  DELAYED_BA: { text: '→BA', color: '#86efac', name: 'delayed BUY AGREEMENT (closed above)' },
+  DELAYED_BD: { text: '→BD', color: 'rgb(253, 186, 116)', name: 'delayed BUY DISAGREEMENT (closed below)' },
+  DELAYED_SA: { text: '→SA', color: '#fca5a5', name: 'delayed SELL AGREEMENT (closed below)' },
+  DELAYED_SD: { text: '→SD', color: 'rgb(103, 232, 249)', name: 'delayed SELL DISAGREEMENT (closed above)' },
+  EXPIRED: { text: '✕', color: '#94a3b8', name: 'expired (close stayed inside)' },
+};
+
+function agreeMig(m) {
+  if (!m) return '—';
+  if (m.raw == null) return m.kind;
+  const sign = m.raw > 0 ? '+' : m.raw < 0 ? '−' : '';
+  return `${m.kind} ${sign}${Math.abs(m.ticks).toFixed(1)} ticks${m.atr == null ? '' : ` (${disSigned(m.atr, 2)} ATR)`}${m.directionChange ? ' · DIRECTION CHANGE' : ''}`;
+}
+
+function agreeCentreTip(r, st, cfg) {
+  const w = r.windows?.[cfg.primaryWindow];
+  return [
+    `${st} centre ${fmtPriceAxis(r.centers[st])} · ${fmtFpCandleLabel(r.time, chartTfMinutes)}${r.provisional ? ' · PROVISIONAL' : ''}`,
+    `strength ${fmtVolShort(r.strength[st])} · ratio ${disPct(r.ratio[st])} of Σ|Δ| ${fmtVolShort(r.totalEffort)}`,
+    `migration ${agreeMig(r.migration[st])}`,
+    w ? `${cfg.primaryWindow}-candle: ${w.direction[st] ?? '—'} · velocity ${w.velocity[st] == null ? '—' : w.velocity[st].toFixed(2)} ticks/candle · persistence ${disPct(w.persistence[st])}` : `${cfg.primaryWindow}-candle window: not enough completed candles`,
+    'Centre = |Δ|-weighted mean price of this candle\'s boxes in that state. Missing state → no point.',
+  ].join('\n');
+}
+
+/**
+ * Paints layers A–D over the footprint and E in the top-left corner.
+ * `cols` carries each visible candle's geometry and its agreement row.
+ */
+function drawAgreementLayers(ctx, view, run, cols, g) {
+  const { yForPrice, rh, topPad, chartH, leftPad, plotRight } = g;
+  const L = fpAgreeLayers;
+  const inPlot = (y) => y >= topPad && y <= topPad + chartH;
+  ctx.save();
+
+  // C · unresolved zones, under everything else.
+  if (L.C) {
+    const byTime = new Map(cols.map((c, i) => [c.r?.time, i]));
+    const first = cols[0]?.r?.time ?? Infinity;
+    ctx.font = '800 9px JetBrains Mono, monospace';
+    for (const row of run.rows) {
+      if (row.provisional) continue;
+      // Origins up to one expiry window before the view can still reach into it.
+      for (const p of row.pending) {
+        if (p.originTime !== row.time) continue;
+        const end = run.endings.get(`${p.originTime}|${p.low}|${p.high}`) ?? null;
+        const endTime = end?.resolvedTime ?? cols[cols.length - 1]?.r?.time;
+        if (endTime == null || endTime < first) continue;
+        const i0 = byTime.get(p.originTime);
+        const i1 = byTime.get(endTime) ?? cols.length - 1;
+        if (i0 == null && p.originTime > first) continue;
+        const a = cols[i0 ?? 0];
+        const b = cols[i1];
+        if (!a || !b) continue;
+        const x0 = i0 == null ? leftPad : a.cellX;
+        const x1 = b.cellX + b.cellW;
+        const y0 = yForPrice(p.high);
+        const y1 = yForPrice(p.low);
+        if (y1 < topPad || y0 > topPad + chartH) continue;
+        ctx.fillStyle = p.state === 'UB' ? 'rgba(148, 163, 184, 0.05)' : 'rgba(100, 116, 139, 0.06)';
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1);
+        ctx.setLineDash([]);
+        const kind = end ? AGREE_RESOLUTION[end.resolution] : null;
+        const text = kind ? kind.text : '…';
+        const tw = ctx.measureText(text).width + 6;
+        // Lower-right corner of the zone: the bid / ask numbers sit on the row's centre line.
+        const mx = x1 - tw - 2;
+        const my = Math.max(y0 + 7, y1 - 8);
+        ctx.fillStyle = 'rgba(11, 15, 20, 0.85)';
+        ctx.fillRect(mx, my - 6, tw, 12);
+        ctx.fillStyle = kind ? kind.color : '#cbd5e1';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, mx + 3, my + 0.5);
+        const tip = [
+          `Unresolved ${p.state === 'UB' ? 'BUYING (UB, Δ > 0)' : 'SELLING (US, Δ < 0)'} · box ${fmtPriceAxis(p.low)} – ${fmtPriceAxis(p.high)}`,
+          `origin ${fmtFpCandleLabel(p.originTime, chartTfMinutes)} · Δ ${disSigned(p.delta, 0)} · vol ${fmtVolShort(p.volume)}`,
+          end
+            ? `${kind.name} at ${fmtFpCandleLabel(end.resolvedTime, chartTfMinutes)} after ${end.elapsed} candle${end.elapsed === 1 ? '' : 's'}`
+            : 'still pending: no later close has left the box yet',
+          `First close outside the box resolves it; expires after ${run.config.unresolvedExpiry} candles. The origin class stays UB / US.`,
+        ].join('\n');
+        view.microHits.push({ x0: mx, x1: mx + tw, y0: my - 6, y1: my + 6, tip });
+      }
+    }
+  }
+
+  // A · BA / SA centre lines through the candle column; a missing state breaks the line.
+  if (L.A) {
+    for (const st of ['BA', 'SA']) {
+      ctx.strokeStyle = AGREE_COLOR[st];
+      ctx.fillStyle = AGREE_COLOR[st];
+      ctx.lineWidth = 1.75;
+      let prev = null;
+      for (const c of cols) {
+        const v = c.r?.centers?.[st];
+        const present = v != null && (c.r.ratio[st] ?? 0) >= run.config.presenceMin;
+        if (!present) {
+          prev = null;
+          continue;
+        }
+        const pt = { x: c.wickX, y: yForPrice(v) };
+        if (prev && inPlot(pt.y) && inPlot(prev.y)) {
+          ctx.globalAlpha = c.r.provisional ? 0.55 : 0.9;
+          ctx.beginPath();
+          ctx.moveTo(prev.x, prev.y);
+          ctx.lineTo(pt.x, pt.y);
+          ctx.stroke();
+        }
+        if (inPlot(pt.y)) {
+          ctx.globalAlpha = c.r.provisional ? 0.55 : 1;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+          ctx.fill();
+          view.microHits.push({ x0: pt.x - 5, x1: pt.x + 5, y0: pt.y - 5, y1: pt.y + 5, tip: agreeCentreTip(c.r, st, run.config) });
+        }
+        prev = pt;
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // B · BD (orange, ask edge) and SD (cyan, bid edge) at their centres; size follows the ratio.
+  if (L.B) {
+    for (const c of cols) {
+      if (!c.r) continue;
+      for (const st of ['BD', 'SD']) {
+        const v = c.r.centers[st];
+        const ratio = c.r.ratio[st] ?? 0;
+        if (v == null || ratio < run.config.presenceMin) continue;
+        const y = yForPrice(v);
+        if (!inPlot(y)) continue;
+        const sz = 4 + Math.min(1, ratio / 0.5) * 4;
+        const x = st === 'BD' ? c.cellX + c.cellW - sz - 2 : c.cellX + sz + 2;
+        ctx.globalAlpha = c.r.provisional ? 0.6 : 1;
+        ctx.fillStyle = AGREE_COLOR[st];
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y - sz);
+        ctx.lineTo(x + sz, y);
+        ctx.lineTo(x, y + sz);
+        ctx.lineTo(x - sz, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        view.microHits.push({ x0: x - sz, x1: x + sz, y0: y - sz, y1: y + sz, tip: agreeCentreTip(c.r, st, run.config) });
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // D · transition labels on the row's lower-left corner, clear of the centred bid / ask numbers.
+  if (L.D) {
+    const fs = rh >= 22 ? 10 : rh >= 14 ? 9 : 8;
+    ctx.font = `800 ${fs}px JetBrains Mono, monospace`;
+    for (const c of cols) {
+      if (!c.r) continue;
+      for (const t of c.r.transitions) {
+        if (!t.meaningful || !CHART_TRANSITIONS.includes(t.label)) continue;
+        const y = yForPrice(t.price);
+        if (!inPlot(y)) continue;
+        const text = t.label;
+        const w = Math.min(c.cellW / 2 - 2, ctx.measureText(text).width + 6);
+        const h = fs + 3;
+        const x0 = c.cellX + 2;
+        const yTop = Math.min(y + rh / 2 - h - 1, y + 2);
+        ctx.globalAlpha = c.r.provisional ? 0.65 : 1;
+        ctx.fillStyle = AGREE_TRANSITION_COLOR[t.label];
+        ctx.fillRect(x0, yTop, w, h);
+        ctx.fillStyle = '#0b0f14';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, x0 + 3, yTop + h / 2 + 0.5, w - 4);
+        const tip = [
+          `${t.label} · ${t.prevState} → ${t.state} in the same price zone${c.r.provisional ? ' · PROVISIONAL' : ''}`,
+          `zone now ${fmtPriceAxis(t.low)} – ${fmtPriceAxis(t.high)} · before ${fmtPriceAxis(t.prevLow)} – ${fmtPriceAxis(t.prevHigh)} (overlap ${Math.round(t.overlap * 100)}%${t.samePrice ? ', same box' : ''})`,
+          `Δ ${disSigned(t.prevDelta, 0)} → ${disSigned(t.delta, 0)} · effort change ${disSigned(t.effortChange, 0)} · close change ${fmtPriceAxis(t.closeChange)}`,
+          `held ${t.state} for ${t.consecutive} candle${t.consecutive === 1 ? '' : 's'}`,
+          'Matched by price overlap with the previous candle\'s box, not by row number.',
+        ].join('\n');
+        view.microHits.push({ x0, x1: x0 + w, y0: yTop, y1: yTop + h, tip });
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // E · context panel for the last completed candle on screen.
+  if (L.E) {
+    const last = [...cols].reverse().find((c) => c.r && !c.r.provisional)?.r ?? null;
+    if (last) {
+      const p = agreementPanel(last, run.config);
+      const mig = (d) => (d === 'UP' ? '↑ UP' : d === 'DOWN' ? '↓ DOWN' : d === 'FLAT' ? '→ FLAT' : '—');
+      const lines = [
+        ['BA MIGRATION', mig(p.baMigration), AGREE_COLOR.BA],
+        ['SA MIGRATION', mig(p.saMigration), AGREE_COLOR.SA],
+        ['AGREEMENT BAL', disSigned(p.agreementBalance), p.agreementBalance > 0 ? AGREE_COLOR.BA : p.agreementBalance < 0 ? AGREE_COLOR.SA : '#cbd5e1'],
+        ['DISAGREEMENT BAL', disSigned(p.disagreementBalance), p.disagreementBalance > 0 ? AGREE_COLOR.SD : p.disagreementBalance < 0 ? AGREE_COLOR.BD : '#cbd5e1'],
+        ['UNRESOLVED EFFORT', disPct(p.unresolvedEffort), '#cbd5e1'],
+        ['PERSISTENCE', p.persistence ? `${p.persistence.matching}/${p.persistence.valid}` : '—', '#cbd5e1'],
+        ['MARKET STATE', (p.marketState ?? '—').replace(/_/g, ' '), /BULL/.test(p.marketState ?? '') ? '#86efac' : /BEAR/.test(p.marketState ?? '') ? '#fca5a5' : '#e2e8f0'],
+      ];
+      ctx.font = '700 10px JetBrains Mono, monospace';
+      const labW = Math.max(...lines.map((l) => ctx.measureText(l[0]).width));
+      ctx.font = '800 11px JetBrains Mono, monospace';
+      const valW = Math.max(...lines.map((l) => ctx.measureText(l[1]).width));
+      const w = labW + valW + 22;
+      const lh = 14;
+      const h = lines.length * lh + 18;
+      const x0 = leftPad + 6;
+      const y0 = topPad + 6;
+      ctx.fillStyle = 'rgba(11, 15, 20, 0.88)';
+      ctx.strokeStyle = '#2a3342';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x0, y0, w, h, 5);
+      else ctx.rect(x0, y0, w, h);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 9px JetBrains Mono, monospace';
+      ctx.fillStyle = '#64748b';
+      ctx.textAlign = 'left';
+      ctx.fillText(`AGREEMENT · ${fmtFpCandleLabel(last.time, chartTfMinutes)}`, x0 + 8, y0 + 9);
+      lines.forEach(([lab, val, col], k) => {
+        const y = y0 + 20 + k * lh + lh / 2 - 2;
+        ctx.font = '700 10px JetBrains Mono, monospace';
+        ctx.fillStyle = '#94a3b8';
+        ctx.textAlign = 'left';
+        ctx.fillText(lab, x0 + 8, y);
+        ctx.font = '800 11px JetBrains Mono, monospace';
+        ctx.fillStyle = col;
+        ctx.textAlign = 'right';
+        ctx.fillText(val, x0 + w - 8, y);
+      });
+      const m = last.machine;
+      const heads = AGREEMENT_PATTERN_IDS.map((id) => {
+        const pw = last.patterns?.[id]?.windows?.[run.config.primaryWindow];
+        return pw ? `  ${id} ${AGREEMENT_PATTERN_NAMES[id].name}: ${pw.state} (${pw.matching}/${pw.evaluable} conditions, ${pw.matchingCandles}/${pw.validCandles} candles)` : `  ${id}: —`;
+      });
+      const st = last.unresolvedStats;
+      const tip = [
+        `Agreement context · last completed candle ${fmtFpCandleLabel(last.time, chartTfMinutes)}`,
+        `state ${m?.state ?? '—'}${m?.previous ? ` (was ${m.previous})` : ''} · ${m?.duration ?? 0} candle${m?.duration === 1 ? '' : 's'}`,
+        m ? `why: ${m.reason}` : '',
+        m?.supporting?.length ? `supporting: ${m.supporting.join(', ')}` : 'supporting: none',
+        m?.contradicting?.length ? `contradicting: ${m.contradicting.join(', ')}` : 'contradicting: none',
+        '',
+        `BA ${disPct(last.ratio.BA)} · SA ${disPct(last.ratio.SA)} · BD ${disPct(last.ratio.BD)} · SD ${disPct(last.ratio.SD)} · UB ${disPct(last.ratio.UB)} · US ${disPct(last.ratio.US)} of Σ|Δ| ${fmtVolShort(last.totalEffort)}`,
+        `agreement BA − SA ${disSigned(last.agreementBalance)} · disagreement SD − BD ${disSigned(last.disagreementBalance)} · unresolved UB − US ${disSigned(last.unresolvedBalance)}`,
+        `BA ${agreeMig(last.migration.BA)}`,
+        `SA ${agreeMig(last.migration.SA)}`,
+        '',
+        `patterns over ${run.config.primaryWindow} candles:`,
+        ...heads,
+        '',
+        st ? `unresolved: ${st.created} made · ${st.resolved} resolved (BA ${st.delayedBA} / BD ${st.delayedBD} / SA ${st.delayedSA} / SD ${st.delayedSD}) · ${st.expired} expired · ${st.pending} pending · avg ${st.avgResolutionCandles == null ? '—' : st.avgResolutionCandles.toFixed(1)} candles` : '',
+        'Deterministic description of completed candles. Not a forecast or a trade instruction.',
+      ].filter((x) => x !== '').join('\n');
+      view.microHits.push({ x0, x1: x0 + w, y0, y1: y0 + h, tip });
+    }
+  }
+  void plotRight;
+  ctx.restore();
+}
+
 function drawFootprint(symbol = selectedSymbol) {
   const view = fpViews.get(symbol);
   if (!view?.ctx || !view.canvas) return;
@@ -5568,6 +5952,8 @@ function drawFootprint(symbol = selectedSymbol) {
   const disFootRow = { top: 0, items: [] };
   const ctxRun = runMarketContext(symbol, bars, nowBucket, livePx);
   const ctxItems = [];
+  const agreeRun = runAgreement(symbol, bars, nowBucket, livePx, bucket);
+  const agreeCols = [];
 
   for (let i = 0; i < visible.length; i++) {
     const bar = visible[i];
@@ -5698,6 +6084,8 @@ function drawFootprint(symbol = selectedSymbol) {
       });
     }
 
+    if (agreeRun) agreeCols.push({ r: agreeRun.byTime.get(bar.time) ?? null, cellX, cellW, wickX });
+
     // Live bar: resting liquidity, replenishment, cancellation (withdraw), absorption
     if (i === visible.length - 1 && pan < 0.15) {
       drawLiveLiquidityMarks(ctx, { cellX, cellW, yForPrice, rh, topPad, chartH });
@@ -5759,6 +6147,11 @@ function drawFootprint(symbol = selectedSymbol) {
       const disHit = drawDisagreementSummary(footCtx, it.c, it.cx, y0, it.w);
       if (disHit?.tip) view.footHits.push(disHit);
     }
+  }
+  if (agreeRun && agreeCols.length) {
+    drawAgreementLayers(ctx, view, agreeRun, agreeCols, {
+      yForPrice, rh: Math.max(1, rowH - 1), topPad, chartH, leftPad, plotRight,
+    });
   }
   if (disRun) {
     // Position badge over the last completed candle on screen.

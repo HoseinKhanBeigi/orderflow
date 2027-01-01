@@ -131,6 +131,16 @@
                 <option value="ON">On</option>
               </select>
             </label>
+            <details class="chart-symbol-picker agree-layers" id="fp-agree-layers" title="Agreement migration layers. Each one switches on its own. Descriptive only, not a signal.">
+              <summary>Agree</summary>
+              <div class="agree-layers-menu">
+                <label><input type="checkbox" data-agree-layer="A" /> A · BA / SA centre lines</label>
+                <label><input type="checkbox" data-agree-layer="B" /> B · BD / SD markers</label>
+                <label><input type="checkbox" data-agree-layer="C" /> C · Unresolved zones</label>
+                <label><input type="checkbox" data-agree-layer="D" /> D · Transition labels</label>
+                <label><input type="checkbox" data-agree-layer="E" /> E · Context panel</label>
+              </div>
+            </details>
             <label class="chart-symbol-picker" for="fp-flow-lookback-select" title="How many candles to use for Seller/Buyer abs and Support/Resist con %">
               Abs/Cons
               <select id="fp-flow-lookback-select" aria-label="Absorption and consumption lookback candles">
@@ -203,6 +213,6 @@
   </footer>
 
   <script src="/client.bundle.js?v=price-side-won-v1"></script>
-  <script src="/app.js?v=dis-position-v2" type="module"></script>
+  <script src="/app.js?v=agree-v2" type="module"></script>
 </body>
 </html>

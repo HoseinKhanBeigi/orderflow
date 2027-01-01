@@ -20,3 +20,4 @@ public/scenario.worker.js.map
 public/sim-live.bundle.js
 public/sim-live.bundle.js.map
 public/client.bundle.js.map
+data/cache/

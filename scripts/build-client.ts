@@ -39,6 +39,7 @@ export async function buildClient(watch = false): Promise<void> {
       sterm: join(root, 'src/footprint/sterm.ts'),
       disagreement: join(root, 'src/footprint/disagreement.ts'),
       'market-context': join(root, 'src/footprint/market-context.ts'),
+      'agreement-migration': join(root, 'src/footprint/agreement-migration.ts'),
     },
     outdir: join(root, 'public'),
     bundle: true,

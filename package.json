@@ -21,7 +21,8 @@
     "ui": "tsx scripts/live-server.ts",
     "backfill": "tsx scripts/backfill-footprint.ts",
     "trend-cant-follow": "tsx scripts/trend-cant-follow.ts",
-    "entry-window": "tsx scripts/entry-window.ts"
+    "entry-window": "tsx scripts/entry-window.ts",
+    "agreement-validation": "tsx scripts/agreement-validation.ts"
   },
   "packageManager": "pnpm@10.26.1",
   "engines": {

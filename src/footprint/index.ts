@@ -8,3 +8,4 @@ export * from './delta-progress.js';
 export * from './sterm.js';
 export * from './disagreement.js';
 export * from './market-context.js';
+export * from './agreement-migration.js';
